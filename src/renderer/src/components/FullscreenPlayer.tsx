@@ -1,0 +1,510 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  MapPin,
+  Pause,
+  Play,
+  RotateCcw,
+  Star,
+  Volume2,
+  VolumeX,
+  X,
+  ZoomIn,
+  ZoomOut
+} from 'lucide-react'
+import { useAppStore } from '../store/useAppStore'
+import { revealInOsLabel, t } from '../i18n'
+import { formatBytes, formatTimecode, mediaUrl, sampleTrackAtTime } from '../utils/format'
+
+export const FullscreenPlayer: React.FC = () => {
+  const {
+    settings,
+    bundles,
+    tracks,
+    fullscreenBundleId,
+    fullscreenPlaylistIds,
+    openFullscreen,
+    closeFullscreen,
+    toggleStar,
+    jumpBundleToMap,
+    ensureTrackLoaded,
+    handleMissingSource,
+    setCurrentTimeSec
+  } = useAppStore()
+
+  const lang = settings?.language || 'en'
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+
+  const [useMaster, setUseMaster] = useState(false)
+  const [showHud, setShowHud] = useState(true)
+  const [playing, setPlaying] = useState(false)
+  const [muted, setMuted] = useState(false)
+  const [speed, setSpeed] = useState(1)
+  const [timeSec, setTimeSec] = useState(0)
+  const [duration, setDuration] = useState(0)
+  const [mediaError, setMediaError] = useState<string | null>(null)
+
+  // Photo zoom & pan state
+  const [zoom, setZoom] = useState(1)
+  const [pan, setPan] = useState({ x: 0, y: 0 })
+  const draggingRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null)
+
+  const bundle = useMemo(
+    () => (fullscreenBundleId ? bundles.find((b) => b.id === fullscreenBundleId) || null : null),
+    [bundles, fullscreenBundleId]
+  )
+
+  const currentIdx = fullscreenBundleId ? fullscreenPlaylistIds.indexOf(fullscreenBundleId) : -1
+  const hasPrev = currentIdx > 0
+  const hasNext = currentIdx >= 0 && currentIdx < fullscreenPlaylistIds.length - 1
+
+  const goPrev = (): void => {
+    if (hasPrev) openFullscreen(fullscreenPlaylistIds[currentIdx - 1], fullscreenPlaylistIds)
+  }
+  const goNext = (): void => {
+    if (hasNext) openFullscreen(fullscreenPlaylistIds[currentIdx + 1], fullscreenPlaylistIds)
+  }
+
+  useEffect(() => {
+    if (!bundle) return
+    setUseMaster(settings?.fullscreenVideoSource === 'master')
+    setPlaying(false)
+    setTimeSec(0)
+    setDuration(bundle.durationSec || 0)
+    setMediaError(null)
+    setZoom(1)
+    setPan({ x: 0, y: 0 })
+    if (bundle.hasTrack) {
+      void ensureTrackLoaded(bundle.id)
+    }
+  }, [bundle?.id, settings?.fullscreenVideoSource])
+
+  // Keyboard shortcuts: Esc, Space, Left/Right, H (HUD), S (Star)
+  useEffect(() => {
+    if (!fullscreenBundleId || !bundle) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        closeFullscreen()
+      } else if (e.key === ' ' && bundle.kind === 'video') {
+        e.preventDefault()
+        const v = videoRef.current
+        if (!v) return
+        if (v.paused) void v.play()
+        else v.pause()
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault()
+        if (e.shiftKey && bundle.kind === 'video' && videoRef.current) {
+          videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 5)
+        } else {
+          goPrev()
+        }
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault()
+        if (e.shiftKey && bundle.kind === 'video' && videoRef.current) {
+          videoRef.current.currentTime = Math.min(duration || 9999, videoRef.current.currentTime + 5)
+        } else {
+          goNext()
+        }
+      } else if (e.key.toLowerCase() === 'h') {
+        setShowHud((v) => !v)
+      } else if (e.key.toLowerCase() === 's' || e.key.toLowerCase() === 'p') {
+        void toggleStar(bundle.id)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [fullscreenBundleId, bundle, currentIdx, fullscreenPlaylistIds, duration])
+
+  if (!bundle) return null
+
+  const isVideo = bundle.kind === 'video'
+  const canToggleMaster = isVideo && Boolean(bundle.proxyPath) && bundle.proxyPath !== bundle.masterPath
+  const activeVideoPath = useMaster ? bundle.masterPath : bundle.proxyPath || bundle.masterPath
+  const srcUrl = mediaUrl(isVideo ? activeVideoPath : bundle.proxyPath || bundle.masterPath)
+
+  const track = tracks[bundle.id] || []
+  const sampled = track.length > 0 ? sampleTrackAtTime(track, timeSec) : null
+  const liveRelAlt = sampled ? sampled.pt.relAlt : bundle.relAlt
+  const liveAbsAlt = sampled ? sampled.pt.absAlt : bundle.absAlt
+  const liveIso = sampled?.pt.iso ?? bundle.iso
+  const liveShutter = sampled?.pt.shutter ?? bundle.shutter
+  const liveFnum = sampled?.pt.fnum ?? bundle.fnum
+  const liveFocal = sampled?.pt.focalLen ?? bundle.focalLength
+  const liveCamYaw = isVideo ? sampled?.cameraYawDeg : bundle.gimbalYaw
+  const liveCamPitch = isVideo ? sampled?.cameraPitchDeg : bundle.gimbalPitch
+  const liveLat = sampled?.pt.lat ?? bundle.lat
+  const liveLng = sampled?.pt.lng ?? bundle.lng
+
+  const togglePlay = async (): Promise<void> => {
+    const v = videoRef.current
+    if (!v || !bundle) return
+    if (v.paused) {
+      const wasMissing = await handleMissingSource(bundle, activeVideoPath)
+      if (wasMissing) return
+      v.play()
+        .then(() => setPlaying(true))
+        .catch((err) => setMediaError(String(err)))
+    } else {
+      v.pause()
+      setPlaying(false)
+    }
+  }
+
+  const cycleSpeed = (): void => {
+    const rates = [0.5, 1, 1.5, 2]
+    const next = rates[(rates.indexOf(speed) + 1) % rates.length]
+    setSpeed(next)
+    if (videoRef.current) videoRef.current.playbackRate = next
+  }
+
+  const handleLocateOnMap = (): void => {
+    closeFullscreen()
+    jumpBundleToMap(bundle)
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/95 flex flex-col select-none">
+      {/* Top Floating Bar */}
+      <header className="h-12 px-4 bg-gradient-to-b from-black/90 to-black/40 border-b border-slate-800/70 flex items-center justify-between gap-3 shrink-0 z-20">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="font-mono text-xs font-semibold text-white truncate">{bundle.baseName}</span>
+          <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-slate-300 shrink-0">
+            {currentIdx + 1} / {fullscreenPlaylistIds.length}
+          </span>
+          <span className="text-[11px] font-mono text-slate-400 hidden md:inline truncate">
+            {bundle.deviceName} · {bundle.folderName} · {formatBytes(bundle.totalSize)}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 text-xs shrink-0">
+          {canToggleMaster && (
+            <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 font-mono text-[11px]">
+              <button
+                onClick={() => {
+                  if (!useMaster) return
+                  setMediaError(null)
+                  setUseMaster(false)
+                }}
+                title={useMaster ? 'Switch to fast 720p .LRF proxy' : 'Active: Fast 720p .LRF proxy'}
+                className={`px-2.5 py-1 rounded-md transition ${
+                  !useMaster
+                    ? 'bg-emerald-500 text-slate-950 font-semibold shadow-sm'
+                    : 'text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                LRF Proxy
+              </button>
+              <button
+                onClick={() => {
+                  if (useMaster) return
+                  setMediaError(null)
+                  setUseMaster(true)
+                }}
+                title={useMaster ? 'Active: Full-resolution .MP4 master' : 'Switch to full-resolution .MP4 master'}
+                className={`px-2.5 py-1 rounded-md transition ${
+                  useMaster
+                    ? 'bg-amber-400 text-slate-950 font-semibold shadow-sm'
+                    : 'text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                Master MP4
+              </button>
+            </div>
+          )}
+
+          {!isVideo && (
+            <div className="flex items-center gap-1 border border-slate-700 rounded-md bg-slate-900/80 px-1 py-0.5">
+              <button
+                onClick={() => setZoom((z) => Math.max(1, Number((z - 0.5).toFixed(1))))}
+                className="p-1 text-slate-300 hover:text-white"
+                title="Zoom out"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <span className="font-mono text-[11px] w-10 text-center text-slate-200">{Math.round(zoom * 100)}%</span>
+              <button
+                onClick={() => setZoom((z) => Math.min(4, Number((z + 0.5).toFixed(1))))}
+                className="p-1 text-slate-300 hover:text-white"
+                title="Zoom in"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+              {zoom > 1 && (
+                <button
+                  onClick={() => {
+                    setZoom(1)
+                    setPan({ x: 0, y: 0 })
+                  }}
+                  className="p-1 text-slate-300 hover:text-white"
+                  title="Reset zoom"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+
+          <button
+            onClick={() => void toggleStar(bundle.id)}
+            className="h-8 px-2.5 rounded-md border border-slate-700 bg-slate-900/90 hover:border-amber-400 text-slate-200 flex items-center gap-1"
+            title="Pick / Star (P)"
+          >
+            <Star className={`w-3.5 h-3.5 ${bundle.starred ? 'fill-amber-400 text-amber-400' : ''}`} />
+          </button>
+
+          <button
+            onClick={() => setShowHud((v) => !v)}
+            className="h-8 px-2.5 rounded-md border border-slate-700 bg-slate-900/90 hover:border-sky-400 text-slate-200 flex items-center gap-1"
+            title="Toggle Telemetry HUD (H)"
+          >
+            {showHud ? <Eye className="w-3.5 h-3.5 text-sky-400" /> : <EyeOff className="w-3.5 h-3.5 text-slate-400" />}
+            <span className="hidden sm:inline">HUD</span>
+          </button>
+
+          {bundle.lat != null && (
+            <button
+              onClick={handleLocateOnMap}
+              className="h-8 px-2.5 rounded-md bg-sky-500/20 border border-sky-500/40 hover:bg-sky-500/30 text-sky-300 flex items-center gap-1"
+            >
+              <MapPin className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{t(lang, 'locateOnMap')}</span>
+            </button>
+          )}
+
+          <button
+            onClick={() => void window.droneMate.revealInExplorer(bundle.masterPath)}
+            className="h-8 w-8 rounded-md border border-slate-700 bg-slate-900/90 hover:border-slate-500 text-slate-300 flex items-center justify-center"
+            title={revealInOsLabel(lang)}
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            onClick={closeFullscreen}
+            className="h-8 w-8 rounded-md border border-slate-700 bg-slate-900/90 hover:border-rose-400 hover:text-rose-300 text-slate-200 flex items-center justify-center"
+            title="Close (Esc)"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main Cinema Stage */}
+      <div
+        className="flex-1 relative flex items-center justify-center overflow-hidden min-h-0"
+        onWheel={(e) => {
+          if (isVideo) return
+          e.preventDefault()
+          const delta = e.deltaY < 0 ? 0.25 : -0.25
+          setZoom((z) => {
+            const next = Math.max(1, Math.min(4, Number((z + delta).toFixed(2))))
+            if (next === 1) setPan({ x: 0, y: 0 })
+            return next
+          })
+        }}
+        onMouseDown={(e) => {
+          if (isVideo || zoom <= 1) return
+          draggingRef.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y }
+        }}
+        onMouseMove={(e) => {
+          if (!draggingRef.current) return
+          setPan({
+            x: draggingRef.current.origX + (e.clientX - draggingRef.current.startX),
+            y: draggingRef.current.origY + (e.clientY - draggingRef.current.startY)
+          })
+        }}
+        onMouseUp={() => {
+          draggingRef.current = null
+        }}
+        onMouseLeave={() => {
+          draggingRef.current = null
+        }}
+      >
+        {isVideo ? (
+          <video
+            key={srcUrl}
+            ref={videoRef}
+            src={srcUrl}
+            autoPlay
+            muted={muted}
+            playsInline
+            onClick={() => void togglePlay()}
+            onLoadedMetadata={(e) => {
+              const v = e.target as HTMLVideoElement
+              v.playbackRate = speed
+              if (Number.isFinite(v.duration) && v.duration > 0) setDuration(v.duration)
+            }}
+            onTimeUpdate={(e) => {
+              const ct = (e.target as HTMLVideoElement).currentTime
+              setTimeSec(ct)
+              setCurrentTimeSec(ct)
+            }}
+            onPlay={() => setPlaying(true)}
+            onPause={() => setPlaying(false)}
+            onEnded={() => setPlaying(false)}
+            onError={() => {
+              void handleMissingSource(bundle, activeVideoPath).then((wasMissing) => {
+                if (!wasMissing) {
+                  setMediaError(
+                    useMaster
+                      ? 'Master HEVC 10-bit codec unsupported in software decode — switch back to LRF Proxy'
+                      : 'Unable to play media file'
+                  )
+                }
+              })
+            }}
+            className="max-w-full max-h-full w-full h-full object-contain cursor-pointer"
+          />
+        ) : (
+          <img
+            src={srcUrl}
+            alt={bundle.baseName}
+            draggable={false}
+            onError={() => void handleMissingSource(bundle, bundle.proxyPath || bundle.masterPath)}
+            style={{
+              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+              cursor: zoom > 1 ? 'grab' : 'default'
+            }}
+            className="max-w-full max-h-full object-contain transition-transform duration-75"
+          />
+        )}
+
+        {mediaError && (
+          <div className="absolute inset-0 bg-black/80 flex flex-col items-center justify-center gap-3 p-6 text-center">
+            <div className="text-sm text-rose-300">{mediaError}</div>
+            {useMaster && canToggleMaster && (
+              <button
+                onClick={() => {
+                  setMediaError(null)
+                  setUseMaster(false)
+                }}
+                className="px-3 py-1.5 rounded-lg bg-sky-500 text-slate-950 text-xs font-semibold"
+              >
+                Switch to LRF Proxy
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Previous / Next Floating Arrows (half-transparent background) */}
+        {hasPrev && (
+          <button
+            onClick={goPrev}
+            className="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/50 backdrop-blur-md border border-white/15 hover:bg-black/65 hover:border-sky-400 text-white flex items-center justify-center transition z-20"
+            title="Previous (←)"
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+        )}
+        {hasNext && (
+          <button
+            onClick={goNext}
+            className="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/50 backdrop-blur-md border border-white/15 hover:bg-black/65 hover:border-sky-400 text-white flex items-center justify-center transition z-20"
+            title="Next (→)"
+          >
+            <ChevronRight className="w-5 h-5" />
+          </button>
+        )}
+
+        {/* Avionics Telemetry HUD Overlay (half-transparent background) */}
+        {showHud && (
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-black/50 backdrop-blur-md border border-white/15 rounded-xl px-4 py-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs font-mono tabular-nums pointer-events-none z-20">
+            {liveFocal && (
+              <span>
+                <span className="text-slate-400">LENS </span>
+                <strong className="text-sky-300">{liveFocal}mm</strong>
+              </span>
+            )}
+            <span>
+              <span className="text-slate-400">EXP </span>
+              <strong className="text-slate-100">
+                ISO {liveIso ?? '—'} · {liveShutter ?? '—'} · f/{liveFnum ?? '—'}
+              </strong>
+            </span>
+            <span>
+              <span className="text-slate-400">ALT </span>
+              <strong className="text-emerald-300">
+                {liveRelAlt != null ? `${liveRelAlt.toFixed(1)}m` : '—'}
+              </strong>
+              {liveAbsAlt != null && <span className="text-slate-400"> (ASL {liveAbsAlt.toFixed(0)}m)</span>}
+            </span>
+            <span>
+              <span className="text-slate-400">CAM </span>
+              <strong className="text-amber-300">
+                {typeof liveCamYaw === 'number' ? `Yaw ${liveCamYaw > 0 ? '+' : ''}${liveCamYaw.toFixed(1)}°` : '—'}
+                {typeof liveCamPitch === 'number' ? ` · Pitch ${liveCamPitch.toFixed(1)}°` : ''}
+              </strong>
+            </span>
+            {liveLat != null && liveLng != null && (
+              <span className="text-slate-300">
+                {liveLat.toFixed(5)}°N, {liveLng.toFixed(5)}°E
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Video Transport Bar */}
+      {isVideo && (
+        <footer className="px-5 py-3 bg-[#0c111a] border-t border-slate-800 flex items-center gap-3 shrink-0 z-20">
+          <button
+            onClick={() => void togglePlay()}
+            className="w-8 h-8 rounded-lg bg-sky-500 text-slate-950 hover:bg-sky-400 flex items-center justify-center shrink-0"
+            title="Play / Pause (Space)"
+          >
+            {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-slate-950 ml-0.5" />}
+          </button>
+
+          <span className="text-xs font-mono tabular-nums text-slate-300 w-20 shrink-0">
+            {formatTimecode(timeSec)}
+          </span>
+
+          <input
+            type="range"
+            min={0}
+            max={Math.max(0.1, duration)}
+            step={0.05}
+            value={Math.min(timeSec, Math.max(0.1, duration))}
+            onChange={(e) => {
+              const sec = Number(e.target.value)
+              setTimeSec(sec)
+              setCurrentTimeSec(sec)
+              if (videoRef.current) videoRef.current.currentTime = sec
+            }}
+            className="flex-1 accent-sky-400 cursor-pointer"
+          />
+
+          <span className="text-xs font-mono tabular-nums text-slate-400 w-20 text-right shrink-0">
+            {formatTimecode(duration)}
+          </span>
+
+          <button
+            onClick={cycleSpeed}
+            className="px-2 py-1 rounded border border-slate-700 bg-slate-900 hover:border-sky-400 font-mono text-xs text-slate-200 w-12 text-center"
+            title="Playback speed"
+          >
+            {speed}x
+          </button>
+
+          <button
+            onClick={() => {
+              setMuted((m) => {
+                if (videoRef.current) videoRef.current.muted = !m
+                return !m
+              })
+            }}
+            className="p-1.5 rounded border border-slate-700 bg-slate-900 hover:border-slate-500 text-slate-200"
+            title="Mute / Unmute"
+          >
+            {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+        </footer>
+      )}
+    </div>
+  )
+}

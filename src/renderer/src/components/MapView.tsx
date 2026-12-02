@@ -1,0 +1,850 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Compass,
+  Copy,
+  Download,
+  FolderOpen,
+  Globe2,
+  Layers,
+  LayoutGrid,
+  List,
+  MapPin,
+  Maximize2,
+  Palette,
+  Pencil,
+  Play,
+  Star
+} from 'lucide-react'
+import { useAppStore } from '../store/useAppStore'
+import { revealInOsLabel, t } from '../i18n'
+import { formatBytes, formatDuration, formatVirtualTagDisplay, thumbUrl } from '../utils/format'
+import { GoogleFlightMap } from './GoogleFlightMap'
+import { VideoHudPlayer } from './VideoHudPlayer'
+import { SelectMenu } from './SelectMenu'
+import type { MediaBundle, TelemetryPoint } from '@shared/types'
+
+const AltitudeSparkline: React.FC<{
+  track: TelemetryPoint[]
+  currentTimeSec: number
+  onSeek: (sec: number) => void
+}> = ({ track, currentTimeSec, onSeek }) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas || track.length < 2) return
+    const rect = canvas.getBoundingClientRect()
+    const dpr = window.devicePixelRatio || 1
+    if (rect.width === 0 || rect.height === 0) return
+    canvas.width = rect.width * dpr
+    canvas.height = rect.height * dpr
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.scale(dpr, dpr)
+    const w = rect.width
+    const h = rect.height
+
+    const alts = track.map((p) => p.relAlt)
+    const minA = Math.min(...alts) - 0.5
+    const maxA = Math.max(...alts) + 0.5
+    const maxT = Math.max(0.1, track[track.length - 1].t)
+
+    ctx.clearRect(0, 0, w, h)
+    ctx.beginPath()
+    track.forEach((p, idx) => {
+      const x = (p.t / maxT) * w
+      const y = h - 4 - ((p.relAlt - minA) / (maxA - minA)) * (h - 8)
+      if (idx === 0) ctx.moveTo(x, y)
+      else ctx.lineTo(x, y)
+    })
+    ctx.strokeStyle = '#38bdf8'
+    ctx.lineWidth = 2
+    ctx.stroke()
+
+    ctx.lineTo(w, h)
+    ctx.lineTo(0, h)
+    ctx.closePath()
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.16)'
+    ctx.fill()
+
+    const px = Math.min(w, Math.max(0, (currentTimeSec / maxT) * w))
+    ctx.beginPath()
+    ctx.moveTo(px, 0)
+    ctx.lineTo(px, h)
+    ctx.strokeStyle = '#f8fafc'
+    ctx.lineWidth = 1.5
+    ctx.stroke()
+  }, [track, currentTimeSec])
+
+  if (track.length < 2) return null
+
+  const maxT = Math.max(0.1, track[track.length - 1].t)
+  const alts = track.map((p) => p.relAlt)
+
+  return (
+    <div className="border-t border-slate-800 px-3 py-2 bg-[#0e1520] shrink-0">
+      <div className="flex items-center justify-between text-[11px] mb-1">
+        <span className="text-slate-400">Relative Altitude Profile (m) · Click to jump video &amp; map</span>
+        <span className="font-mono tabular-nums text-slate-400">
+          Min {Math.min(...alts).toFixed(1)}m · Max {Math.max(...alts).toFixed(1)}m
+        </span>
+      </div>
+      <canvas
+        ref={canvasRef}
+        onClick={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect()
+          const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+          onSeek(frac * maxT)
+        }}
+        className="w-full h-11 block cursor-pointer rounded bg-slate-950/50"
+      />
+    </div>
+  )
+}
+
+export const MapView: React.FC = () => {
+  const {
+    settings,
+    bundles,
+    pois,
+    tracks,
+    mapScope,
+    setMapScope,
+    activePoiId,
+    activeMapBundleId,
+    selectMapBundle,
+    mapDeviceFilter,
+    setMapDeviceFilter,
+    poiMode,
+    setPoiMode,
+    poiLens,
+    setPoiLens,
+    poiOrient,
+    setPoiOrient,
+    poiKind,
+    setPoiKind,
+    mapLayer,
+    setMapLayer,
+    mapDimension,
+    setMapDimension,
+    cameraSyncMode,
+    setCameraSyncMode,
+    colorByAlt,
+    setColorByAlt,
+    currentTimeSec,
+    setCurrentTimeSec,
+    updateSettings,
+    openFullscreen,
+    openEditTagModal,
+    toggleStar,
+    handleMissingSource,
+    showToast,
+    ensureTrackLoaded
+  } = useAppStore()
+
+  const lang = settings?.language || 'en'
+  const coordSystem = settings?.coordSystem || 'wgs84'
+  const showTagDate = settings?.showTagDate ?? true
+  const showTagPlace = settings?.showTagPlace ?? true
+
+  const activePoi = useMemo(() => {
+    return pois.find((p) => p.id === activePoiId) || pois[0] || null
+  }, [pois, activePoiId])
+
+  // All bundles belonging to the clicked POI
+  const poiBundles = useMemo(() => {
+    if (!activePoi) return []
+    return bundles.filter((b) => (b.poiKey || `${b.dateKey}_${b.folderName}`) === activePoi.id)
+  }, [bundles, activePoi])
+
+  // Preload tracks & watch active POI folder for external file deletions
+  useEffect(() => {
+    poiBundles.filter((b) => b.hasTrack).forEach((b) => void ensureTrackLoaded(b.id))
+    const watchDir = activePoi?.folderPaths[0] || null
+    if (watchDir && window.droneMate.watchFolder) {
+      void window.droneMate.watchFolder(watchDir)
+    }
+  }, [activePoi?.id])
+
+  const allDevices = useMemo(() => {
+    const s = new Set<string>()
+    bundles.forEach((b) => s.add(b.deviceName))
+    return Array.from(s).sort()
+  }, [bundles])
+
+  const poiLenses = useMemo(() => {
+    const s = new Set<number>()
+    poiBundles.forEach((b) => {
+      if (b.focalLength) s.add(b.focalLength)
+    })
+    return Array.from(s).sort((a, b) => a - b)
+  }, [poiBundles])
+
+  // Filtered bundles (drives BOTH the right panel list AND the Google Map routes/pins!)
+  const visibleBundles = useMemo(() => {
+    return poiBundles.filter((b) => {
+      if (mapDeviceFilter !== 'all' && b.deviceName !== mapDeviceFilter) return false
+      if (poiLens !== 'all' && b.focalLength !== poiLens) return false
+      if (poiOrient !== 'all' && b.orientation !== poiOrient) return false
+      if (poiKind === 'video' && b.kind !== 'video' && b.kind !== 'hyperlapse') return false
+      if (poiKind === 'photo' && b.kind !== 'photo' && b.kind !== 'panorama') return false
+      return true
+    })
+  }, [poiBundles, mapDeviceFilter, poiLens, poiOrient, poiKind])
+
+  const activeBundle = useMemo(() => {
+    return visibleBundles.find((b) => b.id === activeMapBundleId) || visibleBundles[0] || null
+  }, [visibleBundles, activeMapBundleId])
+
+  const activeTrack = activeBundle ? tracks[activeBundle.id] || [] : []
+  const poiPlaylistIds = useMemo(() => visibleBundles.map((b) => b.id), [visibleBundles])
+  const itemRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; bundle: MediaBundle } | null>(null)
+
+  useEffect(() => {
+    if (!contextMenu) return
+    const close = (): void => setContextMenu(null)
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setContextMenu(null)
+    }
+    window.addEventListener('click', close)
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('click', close)
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [contextMenu])
+
+  const openContextMenu = (e: React.MouseEvent, bundle: MediaBundle): void => {
+    e.preventDefault()
+    e.stopPropagation()
+    selectMapBundle(bundle.id)
+    const menuW = 224
+    const menuH = 240
+    const x = Math.min(e.clientX, window.innerWidth - menuW - 8)
+    const y = Math.min(e.clientY, window.innerHeight - menuH - 8)
+    setContextMenu({ x: Math.max(8, x), y: Math.max(8, y), bundle })
+  }
+
+  // Auto-scroll the right-side media browser smoothly to the selected thumbnail / detail row
+  useEffect(() => {
+    if (!activeBundle?.id) return
+    const el = itemRefs.current[activeBundle.id]
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' })
+    }
+  }, [activeBundle?.id, poiMode])
+
+  return (
+    <div className="flex-1 flex min-h-0 overflow-hidden">
+      {/* Left Main Map Workspace (~60%) */}
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 border-r border-slate-800">
+        {/* Map Top Toolbar */}
+        <div className="px-3 py-2 border-b border-slate-800 bg-[#101826] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Primary Scope Switcher: All POIs vs Flight Routes */}
+            <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5">
+              <button
+                onClick={() => setMapScope('pois')}
+                title={
+                  mapScope === 'pois'
+                    ? 'Active: Showing clustered POI bubbles'
+                    : 'Switch to clustered POI overview bubbles'
+                }
+                className={`px-2.5 py-1 rounded-md transition ${
+                  mapScope === 'pois'
+                    ? 'bg-sky-500 text-slate-950 font-semibold shadow-sm'
+                    : 'text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                {t(lang, 'allPois')} ({pois.length})
+              </button>
+              <button
+                onClick={() => setMapScope('routes')}
+                title={
+                  mapScope === 'routes'
+                    ? 'Active: Showing flight paths & photo camera angles'
+                    : 'Switch to detailed flight paths & photo camera angles'
+                }
+                className={`px-2.5 py-1 rounded-md transition ${
+                  mapScope === 'routes'
+                    ? 'bg-sky-500 text-slate-950 font-semibold shadow-sm'
+                    : 'text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                {t(lang, 'flightRoutes')}
+              </button>
+            </div>
+
+            {/* Device Filter Dropdown */}
+            <SelectMenu
+              prefix={lang === 'zh' ? '设备' : 'Device'}
+              align="left"
+              value={mapDeviceFilter}
+              onChange={(val) => setMapDeviceFilter(val)}
+              options={[
+                {
+                  value: 'all',
+                  label: lang === 'zh' ? '全部设备' : 'All Devices',
+                  description: lang === 'zh' ? '在地图中合并显示所有无人机和相机素材' : 'Show footage from every drone & camera together'
+                },
+                ...allDevices.map((d) => ({
+                  value: d,
+                  label: d
+                }))
+              ]}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* High-Contrast 2D | 3D Mode Switcher */}
+            <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 font-mono">
+              <button
+                onClick={() => setMapDimension('2d')}
+                title={mapDimension === '2d' ? 'Active: Standard 2D Google Map' : 'Switch to 2D Google Map'}
+                className={`px-2.5 py-1 rounded-md transition ${
+                  mapDimension === '2d'
+                    ? 'bg-sky-500 text-slate-950 font-bold shadow-sm'
+                    : 'text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                2D
+              </button>
+              <button
+                onClick={() => setMapDimension('3d')}
+                title={
+                  mapDimension === '3d'
+                    ? 'Active: 3D Terrain & Drone Camera Perspective'
+                    : 'Switch to 3D Terrain & Drone Camera Perspective'
+                }
+                className={`px-2.5 py-1 rounded-md transition ${
+                  mapDimension === '3d'
+                    ? 'bg-amber-400 text-slate-950 font-bold shadow-sm'
+                    : 'text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                3D
+              </button>
+            </div>
+
+            {/* 3D Camera Mode Dropdown (only shown in 3D) */}
+            {mapDimension === '3d' && (
+              <SelectMenu
+                prefix={lang === 'zh' ? '视角' : 'Camera'}
+                icon={<Compass className="w-3.5 h-3.5 text-amber-400" />}
+                value={cameraSyncMode}
+                onChange={(val) => setCameraSyncMode(val)}
+                options={[
+                  {
+                    value: 'pov',
+                    label: lang === 'zh' ? '第一人称还原' : 'POV Sync',
+                    badge: '1st',
+                    description:
+                      lang === 'zh'
+                        ? '按无人机真实坐标、高度、云台偏航与俯仰还原拍摄视角'
+                        : 'Reconstructs your exact drone camera lens viewpoint in real time'
+                  },
+                  {
+                    value: 'chase',
+                    label: lang === 'zh' ? '第三人称追随' : '3D Chase',
+                    badge: '3rd',
+                    description:
+                      lang === 'zh'
+                        ? '从无人机后上方跟随，同时查看空中 3D 航线'
+                        : 'Follows behind the drone so you see the floating 3D flight ribbon'
+                  },
+                  {
+                    value: 'free',
+                    label: lang === 'zh' ? '自由环绕' : 'Free Orbit',
+                    description:
+                      lang === 'zh'
+                        ? '暂停自动跟随，可自由拖动、倾斜和旋转 3D 地图'
+                        : 'Pause camera auto-sync to drag, tilt, and inspect freely'
+                  }
+                ]}
+              />
+            )}
+
+            {/* Map Layer Dropdown */}
+            <SelectMenu
+              prefix={lang === 'zh' ? '图层' : 'Layer'}
+              icon={<Layers className="w-3.5 h-3.5 text-sky-400" />}
+              value={mapLayer === 'roadmap' ? 'satellite' : mapLayer}
+              onChange={(val) => setMapLayer(val)}
+              options={
+                mapDimension === '3d'
+                  ? [
+                      {
+                        value: 'satellite',
+                        label: t(lang, 'satellite'),
+                        description: lang === 'zh' ? '纯净 3D 卫星影像' : 'Clean 3D satellite imagery'
+                      },
+                      {
+                        value: 'hybrid',
+                        label: t(lang, 'hybrid'),
+                        description: lang === 'zh' ? '3D 卫星影像叠加地名标签' : '3D satellite imagery with place labels'
+                      }
+                    ]
+                  : [
+                      {
+                        value: 'satellite',
+                        label: t(lang, 'satellite'),
+                        description: lang === 'zh' ? '高清卫星航拍底图' : 'High-resolution satellite imagery'
+                      },
+                      {
+                        value: 'terrain',
+                        label: t(lang, 'terrain'),
+                        description: lang === 'zh' ? '山脉等高线与地形起伏' : 'Topographic elevation & relief shading'
+                      },
+                      {
+                        value: 'hybrid',
+                        label: t(lang, 'hybrid'),
+                        description: lang === 'zh' ? '卫星底图叠加道路和地名' : 'Satellite imagery with roads & labels'
+                      }
+                    ]
+              }
+            />
+
+            {/* GPS Coordinate Datum Dropdown (2D only — 3D Satellite always uses exact WGS-84) */}
+            {mapDimension === '2d' && (
+              <SelectMenu
+                prefix="GPS"
+                icon={<Globe2 className="w-3.5 h-3.5 text-emerald-400" />}
+                value={coordSystem}
+                onChange={(val) => void updateSettings({ coordSystem: val })}
+                options={[
+                  {
+                    value: 'wgs84',
+                    label: 'WGS-84',
+                    badge: lang === 'zh' ? '卫星精准' : 'Satellite',
+                    description:
+                      lang === 'zh'
+                        ? '大疆原始 GPS 坐标，精准对齐 Google 卫星图'
+                        : 'Raw DJI GPS — exact match on Google Satellite tiles'
+                  },
+                  {
+                    value: 'gcj02',
+                    label: 'GCJ-02',
+                    badge: lang === 'zh' ? '国内路网' : 'CN Roads',
+                    description:
+                      lang === 'zh'
+                        ? '火星坐标系纠偏，对齐中国大陆街道/混合路网'
+                        : 'China road-layer offset correction for Terrain/Hybrid streets'
+                  }
+                ]}
+              />
+            )}
+
+            {/* Route Color Dropdown (2D Routes only) */}
+            {mapDimension === '2d' && mapScope === 'routes' && (
+              <SelectMenu
+                prefix={lang === 'zh' ? '航线着色' : 'Route'}
+                icon={<Palette className="w-3.5 h-3.5 text-violet-400" />}
+                value={colorByAlt ? 'altitude' : 'clip'}
+                onChange={(val) => setColorByAlt(val === 'altitude')}
+                options={[
+                  {
+                    value: 'clip',
+                    label: lang === 'zh' ? '按素材区分' : 'By Clip',
+                    description:
+                      lang === 'zh'
+                        ? '每段视频航线使用不同颜色，便于区分'
+                        : 'Distinct color per flight clip'
+                  },
+                  {
+                    value: 'altitude',
+                    label: lang === 'zh' ? '按高度渐变' : 'By Altitude',
+                    description:
+                      lang === 'zh'
+                        ? '金色 (低空) → 青色 (高空) 显示相对高度变化'
+                        : 'Gold (low) → Cyan (high) elevation gradient'
+                  }
+                ]}
+              />
+            )}
+          </div>
+        </div>
+
+        {/* Google Maps Canvas */}
+        <div className="flex-1 relative min-h-0">
+          <GoogleFlightMap visibleBundles={visibleBundles} activeBundle={activeBundle} />
+        </div>
+
+        {/* Synchronized Altitude Sparkline */}
+        {mapScope === 'routes' && activeTrack.length > 1 && (
+          <AltitudeSparkline
+            track={activeTrack}
+            currentTimeSec={currentTimeSec}
+            onSeek={(sec) => setCurrentTimeSec(sec)}
+          />
+        )}
+      </div>
+
+      {/* Right Side Drawer (~420-480px): Clicked POI Media + Filters + Sync HUD Player */}
+      <aside className="w-[410px] xl:w-[470px] shrink-0 bg-[#0e1520] flex flex-col min-h-0">
+        {/* Selected POI Header + Filters */}
+        <div className="px-4 py-3 border-b border-slate-800 bg-[#101826] space-y-2 shrink-0">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-sky-400 shrink-0" />
+                <h2
+                  className="text-sm font-semibold text-white truncate"
+                  title={activePoi ? activePoi.name : undefined}
+                >
+                  {activePoi
+                    ? formatVirtualTagDisplay(activePoi.name, showTagDate, showTagPlace)
+                    : 'No POI Selected'}
+                </h2>
+                {activePoi && (
+                  <button
+                    onClick={() => openEditTagModal(activePoi.id)}
+                    title={lang === 'zh' ? '编辑日期与地点标签' : 'Edit Date & Place Tag'}
+                    className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-amber-300 transition shrink-0"
+                  >
+                    <Pencil className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+              {activePoi && (
+                <div className="text-[11px] font-mono text-slate-400 mt-0.5 tabular-nums truncate">
+                  {activePoi.lat.toFixed(4)}°N, {activePoi.lng.toFixed(4)}°E · Peak {activePoi.maxAbsAlt}m ASL ·{' '}
+                  {activePoi.videoCount}v, {activePoi.photoCount}p
+                </div>
+              )}
+            </div>
+            {activePoi && (
+              <button
+                onClick={async () => {
+                  const target = activeBundle?.masterPath || activePoi.folderPaths[0]
+                  if (!target) return
+                  const ok = await window.droneMate.revealInExplorer(target)
+                  if (ok === false && activeBundle) void handleMissingSource(activeBundle, target)
+                }}
+                title={revealInOsLabel(lang)}
+                className="px-2 py-1 rounded border border-slate-700 bg-slate-900 hover:border-sky-500 text-xs text-slate-200 flex items-center gap-1 shrink-0"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>{revealInOsLabel(lang)}</span>
+              </button>
+            )}
+          </div>
+
+          {/* Dynamic Lens Filter Pills (Filters BOTH right panel & map routes!) */}
+          {poiLenses.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1 text-[11px]">
+              <span className="text-slate-400 mr-0.5">{t(lang, 'lens')}:</span>
+              <button
+                onClick={() => setPoiLens('all')}
+                className={`px-2 py-0.5 rounded-full border transition ${
+                  poiLens === 'all'
+                    ? 'bg-sky-500 text-slate-950 border-sky-500 font-semibold'
+                    : 'bg-slate-900 border-slate-700 text-slate-300'
+                }`}
+              >
+                {t(lang, 'all')}
+              </button>
+              {poiLenses.map((fl) => (
+                <button
+                  key={fl}
+                  onClick={() => setPoiLens(fl)}
+                  className={`px-2 py-0.5 rounded-full border font-mono transition ${
+                    poiLens === fl
+                      ? 'bg-sky-500 text-slate-950 border-sky-500 font-semibold'
+                      : 'bg-slate-900 border-slate-700 text-slate-300'
+                  }`}
+                >
+                  {fl}mm
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Type + Orientation + Thumbnails/Details Switcher */}
+          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+            <div className="flex items-center gap-1">
+              {(['all', 'video', 'photo'] as const).map((k) => (
+                <button
+                  key={k}
+                  onClick={() => setPoiKind(k)}
+                  className={`px-2 py-0.5 rounded transition ${
+                    poiKind === k ? 'bg-sky-500 text-slate-950 font-semibold' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {k === 'all' ? t(lang, 'all') : k === 'video' ? t(lang, 'videos') : t(lang, 'photos')}
+                </button>
+              ))}
+              <span className="text-slate-700 mx-0.5">|</span>
+              {(['all', 'landscape', 'portrait'] as const).map((o) => (
+                <button
+                  key={o}
+                  onClick={() => setPoiOrient(o)}
+                  title={o === 'landscape' ? 'Horizontal' : o === 'portrait' ? 'Vertical' : 'All'}
+                  className={`px-1.5 py-0.5 rounded border transition ${
+                    poiOrient === o
+                      ? 'bg-sky-500 text-slate-950 border-sky-500 font-semibold'
+                      : 'bg-slate-900 border-slate-700 text-slate-300'
+                  }`}
+                >
+                  {o === 'all' ? t(lang, 'all') : o === 'landscape' ? '▭' : '▯'}
+                </button>
+              ))}
+            </div>
+
+            <div className="inline-flex rounded-md border border-slate-700 bg-slate-900 p-0.5">
+              <button
+                onClick={() => setPoiMode('grid')}
+                className={`px-2 py-0.5 rounded flex items-center gap-1 ${
+                  poiMode === 'grid' ? 'bg-sky-500 text-slate-950 font-semibold' : 'text-slate-400'
+                }`}
+              >
+                <LayoutGrid className="w-3 h-3" />
+                <span>{t(lang, 'thumbnails')}</span>
+              </button>
+              <button
+                onClick={() => setPoiMode('list')}
+                className={`px-2 py-0.5 rounded flex items-center gap-1 ${
+                  poiMode === 'list' ? 'bg-sky-500 text-slate-950 font-semibold' : 'text-slate-400'
+                }`}
+              >
+                <List className="w-3 h-3" />
+                <span>{t(lang, 'details')}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Active Video/Photo HUD Preview */}
+        <div className="p-3 border-b border-slate-800 bg-[#0b1018]/70 shrink-0">
+          <VideoHudPlayer bundle={activeBundle} track={activeTrack} playlistIds={poiPlaylistIds} />
+        </div>
+
+        {/* Scrollable POI Media Grid (1:1 Square Cover) or Detail List */}
+        <div className="flex-1 overflow-y-auto custom-scroll p-3">
+          {visibleBundles.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-400 space-y-2">
+              <div>{t(lang, 'noMediaMatch')}</div>
+              <button
+                onClick={() => {
+                  setPoiLens('all')
+                  setPoiOrient('all')
+                  setPoiKind('all')
+                  setMapDeviceFilter('all')
+                }}
+                className="px-2.5 py-1 rounded border border-slate-700 bg-slate-900 text-slate-200"
+              >
+                {t(lang, 'resetFilters')}
+              </button>
+            </div>
+          ) : poiMode === 'grid' ? (
+            <div className="grid grid-cols-3 gap-2">
+              {visibleBundles.map((b) => {
+                const isSelected = activeBundle?.id === b.id
+                return (
+                  <button
+                    key={b.id}
+                    ref={(el) => {
+                      itemRefs.current[b.id] = el
+                    }}
+                    onClick={() => selectMapBundle(b.id)}
+                    onDoubleClick={() => openFullscreen(b.id, poiPlaylistIds)}
+                    onContextMenu={(e) => openContextMenu(e, b)}
+                    className={`text-left rounded-lg border overflow-hidden transition bg-[#111927] ${
+                      isSelected ? 'border-sky-400 ring-1 ring-sky-400' : 'border-slate-800 hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="aspect-square relative bg-slate-900 overflow-hidden group">
+                      <img
+                        src={thumbUrl(b.id)}
+                        alt={b.baseName}
+                        loading="lazy"
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-transparent to-black/60 pointer-events-none" />
+                      <div className="absolute top-1 inset-x-1 flex justify-between text-[9px] font-mono pointer-events-none">
+                        {b.focalLength ? (
+                          <span className="px-1 py-0.5 rounded hud-glass text-sky-300 font-semibold">{b.focalLength}mm</span>
+                        ) : (
+                          <span />
+                        )}
+                        <span className="px-1 py-0.5 rounded hud-glass text-slate-200">
+                          {b.orientation === 'portrait' ? '9:16' : '16:9'}
+                        </span>
+                      </div>
+                      {b.kind === 'video' && (
+                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                          <span className="w-6 h-6 rounded-full bg-black/50 border border-white/35 flex items-center justify-center">
+                            <Play className="w-2.5 h-2.5 fill-white text-white ml-0.5" />
+                          </span>
+                        </div>
+                      )}
+                      <div className="absolute bottom-1 right-1 text-[9px] font-mono px-1 py-0.5 rounded bg-slate-950/85 text-slate-200">
+                        {b.durationSec ? formatDuration(b.durationSec) : 'IMG'}
+                      </div>
+                    </div>
+                    <div className="p-1.5 border-t border-slate-800/70">
+                      <div className="text-[10px] font-mono font-semibold text-slate-100 truncate">
+                        {b.baseName.slice(-12)}
+                      </div>
+                      <div className="text-[9px] text-slate-400 font-mono tabular-nums truncate">
+                        {b.relAlt != null ? `${b.relAlt.toFixed(0)}m` : b.kind} · {formatBytes(b.totalSize)}
+                      </div>
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          ) : (
+            <div className="space-y-1">
+              {visibleBundles.map((b) => {
+                const isSelected = activeBundle?.id === b.id
+                return (
+                  <button
+                    key={b.id}
+                    ref={(el) => {
+                      itemRefs.current[b.id] = el
+                    }}
+                    onClick={() => selectMapBundle(b.id)}
+                    onDoubleClick={() => openFullscreen(b.id, poiPlaylistIds)}
+                    onContextMenu={(e) => openContextMenu(e, b)}
+                    className={`w-full text-left px-2.5 py-2 rounded-lg border text-xs font-mono transition flex items-center justify-between gap-2 ${
+                      isSelected
+                        ? 'border-sky-400 bg-sky-500/15 text-white'
+                        : 'border-slate-800 bg-[#111927] text-slate-300 hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold truncate">{b.baseName}</div>
+                      <div className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
+                        {b.focalLength ? `${b.focalLength}mm · ` : ''}
+                        {b.orientation === 'portrait' ? '▯ 9:16' : '▭ 16:9'} · {b.relAlt != null ? `${b.relAlt.toFixed(0)}m · ` : ''}
+                        {formatBytes(b.totalSize)}
+                      </div>
+                    </div>
+                    <Star className={`w-3.5 h-3.5 shrink-0 ${b.starred ? 'fill-amber-400 text-amber-400' : 'text-slate-600'}`} />
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* Right-Click Context Menu for POI Media Items */}
+      {contextMenu && (
+        <div
+          style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
+          onClick={(e) => e.stopPropagation()}
+          className="fixed z-50 w-56 rounded-xl border border-slate-700 bg-[#101826] shadow-2xl p-1.5 text-xs text-slate-200 space-y-0.5"
+        >
+          <div className="px-2.5 py-1 text-[10px] font-mono text-slate-400 truncate border-b border-slate-800 mb-1">
+            {contextMenu.bundle.baseName}
+          </div>
+
+          <button
+            onClick={async () => {
+              const targetBundle = contextMenu.bundle
+              setContextMenu(null)
+              const ok = await window.droneMate.revealInExplorer(targetBundle.masterPath)
+              if (ok === false) void handleMissingSource(targetBundle, targetBundle.masterPath)
+            }}
+            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/15 hover:text-sky-200 flex items-center gap-2 transition"
+          >
+            <FolderOpen className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            <span>{revealInOsLabel(lang)}</span>
+          </button>
+
+          <button
+            onClick={() => {
+              openFullscreen(contextMenu.bundle.id, poiPlaylistIds)
+              setContextMenu(null)
+            }}
+            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center gap-2 transition"
+          >
+            <Maximize2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span>{lang === 'zh' ? '全屏播放 / 预览' : 'Open Full-Screen Player'}</span>
+          </button>
+
+          <button
+            onClick={() => {
+              selectMapBundle(contextMenu.bundle.id)
+              setContextMenu(null)
+            }}
+            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center gap-2 transition"
+          >
+            <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>{lang === 'zh' ? '聚焦此航线 / 机位' : 'Focus Route / Pin on Map'}</span>
+          </button>
+
+          {(contextMenu.bundle.poiKey || activePoi?.id) && (
+            <button
+              onClick={() => {
+                const key = contextMenu.bundle.poiKey || activePoi?.id
+                if (key) openEditTagModal(key)
+                setContextMenu(null)
+              }}
+              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-amber-500/15 hover:text-amber-200 flex items-center gap-2 transition"
+            >
+              <Pencil className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span>{lang === 'zh' ? '编辑日期与地点标签...' : 'Edit Date & Place Tag...'}</span>
+            </button>
+          )}
+
+          <div className="my-1 border-t border-slate-800" />
+
+          <button
+            onClick={() => {
+              void toggleStar(contextMenu.bundle.id)
+              setContextMenu(null)
+            }}
+            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center gap-2 transition"
+          >
+            <Star
+              className={`w-3.5 h-3.5 shrink-0 ${
+                contextMenu.bundle.starred ? 'fill-amber-400 text-amber-400' : 'text-slate-400'
+              }`}
+            />
+            <span>
+              {contextMenu.bundle.starred
+                ? lang === 'zh'
+                  ? '取消星标'
+                  : 'Remove Pick / Star'
+                : lang === 'zh'
+                  ? '标记精选'
+                  : 'Mark as Pick / Star'}
+            </span>
+          </button>
+
+          {contextMenu.bundle.hasTrack && (
+            <button
+              onClick={async () => {
+                const id = contextMenu.bundle.id
+                setContextMenu(null)
+                const saved = await window.droneMate.exportGpx(id)
+                if (saved) showToast(`Exported GPX: ${saved}`)
+              }}
+              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center gap-2 transition"
+            >
+              <Download className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span>{t(lang, 'exportGpx')}</span>
+            </button>
+          )}
+
+          <button
+            onClick={() => {
+              void navigator.clipboard.writeText(contextMenu.bundle.masterPath)
+              showToast(lang === 'zh' ? '已复制文件路径' : 'Copied file path')
+              setContextMenu(null)
+            }}
+            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center gap-2 transition"
+          >
+            <Copy className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span>{lang === 'zh' ? '复制文件路径' : 'Copy File Path'}</span>
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}

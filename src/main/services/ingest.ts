@@ -1,0 +1,430 @@
+import fs from 'fs'
+import path from 'path'
+import { countMediaFiles, scanLibraryRoot } from './scanner'
+import { fingerprintMediaDrive } from './driveWatcher'
+import { haversineKm, type GeocoderService } from './geocoder'
+import type { CatalogService } from './catalog'
+import type { SettingsService } from './settings'
+import type {
+  IngestClusterPreview,
+  IngestProgressEvent,
+  IngestRequest,
+  IngestScanProgressEvent,
+  IngestScanResult,
+  MediaBundle,
+  OrganizationMode
+} from '@shared/types'
+
+interface PendingCluster {
+  id: string
+  dateKey: string
+  suggestedName: string
+  lat?: number
+  lng?: number
+  newBundles: MediaBundle[]
+  duplicateCount: number
+  totalBytes: number
+}
+
+export class IngestService {
+  // Keep latest scan in memory keyed by drive path so executeIngest knows exact bundle files
+  private lastScans = new Map<string, { clusters: PendingCluster[]; deviceModel: string }>()
+
+  constructor(
+    private catalog: CatalogService,
+    private geocoder: GeocoderService,
+    private settings: SettingsService
+  ) {}
+
+  /**
+   * Scans a connected TF card (or any user-selected DCIM folder for testing) strictly read-only,
+   * clusters bundles by Date + GPS proximity (3km radius), deduplicates against SQLite catalog,
+   * and reverse-geocodes each cluster's centroid to propose `YYYYMMDD <Location>`.
+   */
+  public async scanDriveForIngest(
+    drivePath: string,
+    onScanProgress?: (ev: IngestScanProgressEvent) => void
+  ): Promise<IngestScanResult> {
+    onScanProgress?.({
+      phase: 'counting',
+      processedFiles: 0,
+      totalFiles: 0,
+      indexedBundles: 0,
+      currentFile: path.basename(drivePath) || drivePath,
+      percent: 0
+    })
+
+    const drive =
+      (await fingerprintMediaDrive(drivePath)) || {
+        driveLetter: drivePath,
+        volumeLabel: path.basename(drivePath),
+        totalBytes: 0,
+        freeBytes: 0,
+        deviceBrand: 'DJI',
+        deviceModel: 'DJI Drone',
+        signatureReason: 'Manual folder scan',
+        mediaDirs: [drivePath]
+      }
+
+    // Filter out duplicate " - Copy" helper dirs and pre-count total media files for exact X / Y progress
+    const targetDirs = drive.mediaDirs.filter((d) => !/\s-\s*copy$/i.test(path.basename(d)))
+    const dirCounts: number[] = []
+    let grandTotalFiles = 0
+    for (const dir of targetDirs) {
+      const c = await countMediaFiles(dir)
+      dirCounts.push(c)
+      grandTotalFiles += c
+    }
+
+    onScanProgress?.({
+      phase: 'scanning',
+      processedFiles: 0,
+      totalFiles: grandTotalFiles,
+      indexedBundles: 0,
+      currentFile: targetDirs[0] ? path.basename(targetDirs[0]) : drivePath,
+      percent: 0
+    })
+
+    // Scan each media dir while reporting cumulative processedFiles / grandTotalFiles
+    const allBundles: MediaBundle[] = []
+    let completedPriorFiles = 0
+    for (let i = 0; i < targetDirs.length; i++) {
+      const dir = targetDirs[i]
+      const { bundles } = await scanLibraryRoot(
+        {
+          id: 'ingest_temp',
+          label: drive.deviceModel,
+          path: dir,
+          deviceName: drive.deviceModel,
+          readOnly: true
+        },
+        (ev) => {
+          const processed = Math.min(grandTotalFiles, completedPriorFiles + ev.scannedFiles)
+          const pct = grandTotalFiles > 0 ? Math.min(92, Math.round((processed / grandTotalFiles) * 92)) : 50
+          onScanProgress?.({
+            phase: 'scanning',
+            processedFiles: processed,
+            totalFiles: grandTotalFiles,
+            indexedBundles: allBundles.length + ev.indexedBundles,
+            currentFile: ev.currentFile || path.basename(dir),
+            percent: pct
+          })
+        },
+        dirCounts[i]
+      )
+      completedPriorFiles += dirCounts[i]
+      allBundles.push(...bundles)
+    }
+
+    onScanProgress?.({
+      phase: 'clustering',
+      processedFiles: grandTotalFiles,
+      totalFiles: grandTotalFiles,
+      indexedBundles: allBundles.length,
+      currentFile: 'Clustering by date & GPS...',
+      percent: 94
+    })
+
+    const existingKeys = this.catalog.getExistingDedupKeys()
+    const lang = this.settings.getSettings().language
+
+    // Group by dateKey + 3km spatial clustering (so multi-spot days split cleanly!)
+    const rawClusters: Array<{
+      dateKey: string
+      lat?: number
+      lng?: number
+      bundles: MediaBundle[]
+    }> = []
+
+    const sorted = allBundles.sort((a, b) => a.capturedAt.localeCompare(b.capturedAt))
+    for (const b of sorted) {
+      let target = rawClusters.find((c) => {
+        if (c.dateKey !== b.dateKey) return false
+        if (typeof c.lat === 'number' && typeof c.lng === 'number' && typeof b.lat === 'number' && typeof b.lng === 'number') {
+          return haversineKm(c.lat, c.lng, b.lat, b.lng) <= 3.5
+        }
+        return true
+      })
+
+      if (!target) {
+        target = { dateKey: b.dateKey, lat: b.lat, lng: b.lng, bundles: [] }
+        rawClusters.push(target)
+      }
+      target.bundles.push(b)
+      if (target.lat == null && typeof b.lat === 'number') {
+        target.lat = b.lat
+        target.lng = b.lng
+      }
+    }
+
+    const pendingClusters: PendingCluster[] = []
+    for (let i = 0; i < rawClusters.length; i++) {
+      const rc = rawClusters[i]
+      const newBundles: MediaBundle[] = []
+      let duplicateCount = 0
+      let totalBytes = 0
+
+      for (const b of rc.bundles) {
+        const dedupKey = `${b.baseName.toLowerCase()}|${b.dateKey}`
+        if (existingKeys.has(dedupKey)) {
+          duplicateCount++
+        } else {
+          newBundles.push(b)
+          totalBytes += b.totalSize
+        }
+      }
+
+      let placeName = 'Flight'
+      if (typeof rc.lat === 'number' && typeof rc.lng === 'number') {
+        onScanProgress?.({
+          phase: 'geocoding',
+          processedFiles: grandTotalFiles,
+          totalFiles: grandTotalFiles,
+          indexedBundles: allBundles.length,
+          currentFile: `Geocoding cluster ${i + 1}/${rawClusters.length}...`,
+          percent: Math.min(99, 95 + Math.round(((i + 1) / Math.max(1, rawClusters.length)) * 4))
+        })
+        placeName = (await this.geocoder.reverseGeocode(rc.lat, rc.lng, lang)) || `${rc.lat.toFixed(2)}N_${rc.lng.toFixed(2)}E`
+      }
+
+      pendingClusters.push({
+        id: `cluster_${i}_${rc.dateKey}`,
+        dateKey: rc.dateKey,
+        suggestedName: `${rc.dateKey} ${placeName}`,
+        lat: rc.lat,
+        lng: rc.lng,
+        newBundles,
+        duplicateCount,
+        totalBytes
+      })
+    }
+
+    this.lastScans.set(drivePath, {
+      clusters: pendingClusters,
+      deviceModel: drive.deviceModel
+    })
+
+    const previews: IngestClusterPreview[] = pendingClusters.map((c) => ({
+      id: c.id,
+      dateKey: c.dateKey,
+      suggestedName: c.suggestedName,
+      lat: c.lat,
+      lng: c.lng,
+      newBundles: c.newBundles.length,
+      duplicateBundles: c.duplicateCount,
+      totalBytes: c.totalBytes,
+      bundlePaths: c.newBundles.map((b) => b.masterPath),
+      sampleNames: c.newBundles.slice(0, 4).map((b) => b.baseName)
+    }))
+
+    onScanProgress?.({
+      phase: 'done',
+      processedFiles: grandTotalFiles,
+      totalFiles: grandTotalFiles,
+      indexedBundles: allBundles.length,
+      currentFile: 'Ready',
+      percent: 100
+    })
+
+    return {
+      drive,
+      clusters: previews,
+      totalNewBundles: previews.reduce((s, c) => s + c.newBundles, 0),
+      totalDuplicateBundles: previews.reduce((s, c) => s + c.duplicateBundles, 0),
+      totalNewBytes: previews.reduce((s, c) => s + c.totalBytes, 0)
+    }
+  }
+
+  public static buildDestinationDir(
+    destinationRoot: string,
+    organizationMode: OrganizationMode,
+    deviceModel: string,
+    tripFolderName: string,
+    sourceDriveRoot?: string,
+    sourceFolderPath?: string
+  ): string {
+    const cleanDevice = deviceModel.replace(/[<>:"/\\|?*]+/g, '').trim() || 'DJI Drone'
+    const cleanTrip = tripFolderName.replace(/[<>:"/\\|?*]+/g, '').trim() || 'Untitled Trip'
+
+    if (organizationMode === 'preserve-original') {
+      // Preserve exact original card structure (e.g. <Dest>\<Device>\DCIM\DJI_001\)
+      // and attach Virtual Date & Place tags in SQLite!
+      const rel =
+        sourceDriveRoot && sourceFolderPath
+          ? path.relative(sourceDriveRoot, sourceFolderPath)
+          : 'DCIM'
+      const safeRel = rel && !rel.startsWith('..') ? rel : 'DCIM'
+      return path.join(destinationRoot, cleanDevice, safeRel)
+    }
+    if (organizationMode === 'separate') {
+      return path.join(destinationRoot, cleanDevice, 'Organized', cleanTrip)
+    }
+    if (organizationMode === 'hybrid') {
+      return path.join(destinationRoot, 'Organized', cleanTrip, cleanDevice)
+    }
+    // universal
+    return path.join(destinationRoot, 'Organized', cleanTrip)
+  }
+
+  private async copyFileVerified(src: string, dest: string): Promise<number> {
+    await fs.promises.mkdir(path.dirname(dest), { recursive: true })
+    const srcStat = await fs.promises.stat(src)
+    await fs.promises.copyFile(src, dest)
+    const destStat = await fs.promises.stat(dest)
+    if (destStat.size !== srcStat.size) {
+      throw new Error(`Verification size mismatch on ${path.basename(src)}`)
+    }
+    return srcStat.size
+  }
+
+  public async executeIngest(
+    req: IngestRequest,
+    onProgress: (ev: IngestProgressEvent) => void
+  ): Promise<{ copiedBundles: number; destinationPaths: string[] }> {
+    const scan = this.lastScans.get(req.driveLetter)
+    if (!scan) {
+      throw new Error('No active ingest scan found for this drive.')
+    }
+
+    const selectedMap = new Map(req.clusters.filter((c) => c.enabled).map((c) => [c.id, c.folderName]))
+    const workItems: Array<{ bundle: MediaBundle; destDir: string; virtualTagName: string; dateKey: string }> = []
+    const destDirs = new Set<string>()
+    let totalBytes = 0
+
+    for (const c of scan.clusters) {
+      const chosenName = selectedMap.get(c.id)
+      if (!chosenName) continue
+      for (const b of c.newBundles) {
+        const destDir = IngestService.buildDestinationDir(
+          req.destinationRoot,
+          req.organizationMode,
+          req.deviceModel,
+          chosenName,
+          req.driveLetter,
+          b.folderPath
+        )
+        destDirs.add(destDir)
+        workItems.push({ bundle: b, destDir, virtualTagName: chosenName, dateKey: c.dateKey })
+        totalBytes += b.totalSize
+      }
+    }
+
+    let bytesCopied = 0
+    let copiedBundles = 0
+    let copiedFiles = 0
+    let totalFiles = 0
+
+    // Count exact number of files to copy across all selected bundles
+    for (const { bundle } of workItems) {
+      if (bundle.kind === 'panorama' || bundle.kind === 'hyperlapse') {
+        const srcSeqDir = bundle.sidecars[0]?.path
+        if (srcSeqDir && fs.existsSync(srcSeqDir)) {
+          const seqFiles = await fs.promises.readdir(srcSeqDir).catch(() => [] as string[])
+          totalFiles += seqFiles.length
+        }
+      } else {
+        for (const sc of bundle.sidecars) {
+          if (!req.keepLrfProxies && sc.role === 'proxy') continue
+          totalFiles++
+        }
+      }
+    }
+
+    for (const { bundle, destDir } of workItems) {
+      if (bundle.kind === 'panorama' || bundle.kind === 'hyperlapse') {
+        const srcSeqDir = bundle.sidecars[0]?.path
+        if (srcSeqDir && fs.existsSync(srcSeqDir)) {
+          const seqLeaf = path.basename(srcSeqDir)
+          const targetSeqDir =
+            req.organizationMode === 'preserve-original'
+              ? path.join(destDir, seqLeaf)
+              : path.join(destDir, bundle.baseName)
+          const seqFiles = await fs.promises.readdir(srcSeqDir)
+          for (const f of seqFiles) {
+            const s = path.join(srcSeqDir, f)
+            const d = path.join(targetSeqDir, f)
+            onProgress({
+              status: 'running',
+              percent: totalBytes > 0 ? Math.min(99, Math.round((bytesCopied / totalBytes) * 100)) : 50,
+              currentFile: f,
+              copiedFiles,
+              totalFiles,
+              copiedBundles,
+              totalBundles: workItems.length,
+              bytesCopied,
+              totalBytes
+            })
+            const copied = await this.copyFileVerified(s, d)
+            bytesCopied += copied
+            copiedFiles++
+            if (req.importPolicy === 'move') {
+              await fs.promises.unlink(s).catch(() => {})
+            }
+          }
+        }
+      } else {
+        for (const sc of bundle.sidecars) {
+          if (!req.keepLrfProxies && sc.role === 'proxy') continue
+          const destFile = path.join(destDir, path.basename(sc.path))
+          onProgress({
+            status: 'running',
+            percent: totalBytes > 0 ? Math.min(99, Math.round((bytesCopied / totalBytes) * 100)) : 50,
+            currentFile: path.basename(sc.path),
+            copiedFiles,
+            totalFiles,
+            copiedBundles,
+            totalBundles: workItems.length,
+            bytesCopied,
+            totalBytes
+          })
+          const copied = await this.copyFileVerified(sc.path, destFile)
+          bytesCopied += copied
+          copiedFiles++
+          if (req.importPolicy === 'move') {
+            await fs.promises.unlink(sc.path).catch(() => {})
+          }
+        }
+      }
+      copiedBundles++
+    }
+
+    // Ensure destination root is registered, re-indexed, AND attach Virtual Date/Place Tags in SQLite!
+    const root = this.settings.addLibraryRoot(req.destinationRoot, false, req.deviceModel)
+    const { bundles, tracks } = await scanLibraryRoot(root)
+
+    // Map imported bundle baseNames -> chosen virtual tag name so original DCIM structure gets rich Date/Place tags!
+    const tagByBase = new Map<string, { tagName: string; dateKey: string }>()
+    for (const item of workItems) {
+      tagByBase.set(`${item.bundle.baseName.toLowerCase()}|${item.bundle.dateKey}`, {
+        tagName: item.virtualTagName,
+        dateKey: item.dateKey
+      })
+    }
+    for (const b of bundles) {
+      const match = tagByBase.get(`${b.baseName.toLowerCase()}|${b.dateKey}`)
+      if (match) {
+        const key = b.poiKey || `${b.dateKey}_${b.folderName}`
+        this.catalog.setVirtualTag(key, match.tagName, match.dateKey)
+      }
+    }
+
+    this.catalog.upsertBundles(bundles, tracks)
+
+    onProgress({
+      status: 'completed',
+      percent: 100,
+      currentFile: 'Done',
+      copiedFiles,
+      totalFiles,
+      copiedBundles,
+      totalBundles: workItems.length,
+      bytesCopied,
+      totalBytes
+    })
+
+    return {
+      copiedBundles,
+      destinationPaths: Array.from(destDirs)
+    }
+  }
+}

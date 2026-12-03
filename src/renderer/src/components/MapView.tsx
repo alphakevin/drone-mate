@@ -17,22 +17,67 @@ import {
 } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
 import { revealInOsLabel, t } from '../i18n'
-import { formatBytes, formatDuration, formatVirtualTagDisplay, thumbUrl } from '../utils/format'
+import {
+  computeTrackSpeeds,
+  dedupeBundlesByAsset,
+  formatBytes,
+  formatDuration,
+  formatVirtualTagDisplay,
+  sampleTrackAtTime,
+  sampleTrackSpeedAtTime,
+  thumbUrl
+} from '../utils/format'
 import { GoogleFlightMap } from './GoogleFlightMap'
 import { VideoHudPlayer } from './VideoHudPlayer'
 import { SelectMenu } from './SelectMenu'
-import type { MediaBundle, TelemetryPoint } from '@shared/types'
+import type { Language, MediaBundle, TelemetryPoint } from '@shared/types'
 
-const AltitudeSparkline: React.FC<{
+const FlightTelemetrySparkline: React.FC<{
   track: TelemetryPoint[]
   currentTimeSec: number
+  lang: Language
   onSeek: (sec: number) => void
-}> = ({ track, currentTimeSec, onSeek }) => {
+}> = ({ track, currentTimeSec, lang, onSeek }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const draggingRef = useRef(false)
+  const [showAlt, setShowAlt] = useState(true)
+  const [showSpeed, setShowSpeed] = useState(true)
+  const [canvasWidth, setCanvasWidth] = useState(0)
+
+  const speeds = useMemo(() => computeTrackSpeeds(track), [track])
+  const stats = useMemo(() => {
+    if (track.length < 2) return null
+    let minAlt = Infinity
+    let maxAlt = -Infinity
+    let maxSpeed = 0
+    for (let i = 0; i < track.length; i++) {
+      const a = track[i].relAlt
+      if (a < minAlt) minAlt = a
+      if (a > maxAlt) maxAlt = a
+      if (speeds[i] > maxSpeed) maxSpeed = speeds[i]
+    }
+    return {
+      minAlt,
+      maxAlt,
+      maxSpeed,
+      maxT: Math.max(0.1, track[track.length - 1].t)
+    }
+  }, [track, speeds])
 
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!canvas || track.length < 2) return
+    if (!canvas || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width || 0
+      if (w > 0) setCanvasWidth(Math.round(w))
+    })
+    ro.observe(canvas)
+    return () => ro.disconnect()
+  }, [])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas || !stats || track.length < 2) return
     const rect = canvas.getBoundingClientRect()
     const dpr = window.devicePixelRatio || 1
     if (rect.width === 0 || rect.height === 0) return
@@ -43,30 +88,69 @@ const AltitudeSparkline: React.FC<{
     ctx.scale(dpr, dpr)
     const w = rect.width
     const h = rect.height
+    const padY = 5
+    const plotH = Math.max(1, h - padY * 2)
 
-    const alts = track.map((p) => p.relAlt)
-    const minA = Math.min(...alts) - 0.5
-    const maxA = Math.max(...alts) + 0.5
-    const maxT = Math.max(0.1, track[track.length - 1].t)
+    const minA = stats.minAlt - 0.5
+    const maxA = stats.maxAlt + 0.5
+    const altRange = Math.max(0.1, maxA - minA)
+    const maxS = Math.max(1.5, stats.maxSpeed * 1.1)
+    const maxT = stats.maxT
 
     ctx.clearRect(0, 0, w, h)
+
+    // Subtle mid reference grid line
     ctx.beginPath()
-    track.forEach((p, idx) => {
-      const x = (p.t / maxT) * w
-      const y = h - 4 - ((p.relAlt - minA) / (maxA - minA)) * (h - 8)
-      if (idx === 0) ctx.moveTo(x, y)
-      else ctx.lineTo(x, y)
-    })
-    ctx.strokeStyle = '#38bdf8'
-    ctx.lineWidth = 2
+    ctx.moveTo(0, h / 2)
+    ctx.lineTo(w, h / 2)
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)'
+    ctx.lineWidth = 1
     ctx.stroke()
 
-    ctx.lineTo(w, h)
-    ctx.lineTo(0, h)
-    ctx.closePath()
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.16)'
-    ctx.fill()
+    const altY = (val: number): number => h - padY - ((val - minA) / altRange) * plotH
+    const speedY = (val: number): number => h - padY - (Math.min(maxS, Math.max(0, val)) / maxS) * plotH
 
+    // 1. Relative Altitude curve (Sky blue)
+    if (showAlt) {
+      ctx.beginPath()
+      track.forEach((p, idx) => {
+        const x = (p.t / maxT) * w
+        const y = altY(p.relAlt)
+        if (idx === 0) ctx.moveTo(x, y)
+        else ctx.lineTo(x, y)
+      })
+      ctx.strokeStyle = '#38bdf8'
+      ctx.lineWidth = 2
+      ctx.stroke()
+
+      ctx.lineTo(w, h)
+      ctx.lineTo(0, h)
+      ctx.closePath()
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.14)'
+      ctx.fill()
+    }
+
+    // 2. Instant Flying Speed curve overlaid (Amber)
+    if (showSpeed) {
+      ctx.beginPath()
+      track.forEach((p, idx) => {
+        const x = (p.t / maxT) * w
+        const y = speedY(speeds[idx] ?? 0)
+        if (idx === 0) ctx.moveTo(x, y)
+        else ctx.lineTo(x, y)
+      })
+      ctx.strokeStyle = '#f59e0b'
+      ctx.lineWidth = 1.8
+      ctx.stroke()
+
+      ctx.lineTo(w, h)
+      ctx.lineTo(0, h)
+      ctx.closePath()
+      ctx.fillStyle = showAlt ? 'rgba(245, 158, 11, 0.08)' : 'rgba(245, 158, 11, 0.15)'
+      ctx.fill()
+    }
+
+    // 3. Synchronized playhead line + curve intersection dots
     const px = Math.min(w, Math.max(0, (currentTimeSec / maxT) * w))
     ctx.beginPath()
     ctx.moveTo(px, 0)
@@ -74,29 +158,137 @@ const AltitudeSparkline: React.FC<{
     ctx.strokeStyle = '#f8fafc'
     ctx.lineWidth = 1.5
     ctx.stroke()
-  }, [track, currentTimeSec])
 
-  if (track.length < 2) return null
+    if (showAlt) {
+      const sampledAlt = sampleTrackAtTime(track, currentTimeSec)?.pt.relAlt
+      if (typeof sampledAlt === 'number') {
+        ctx.beginPath()
+        ctx.arc(px, altY(sampledAlt), 3.2, 0, Math.PI * 2)
+        ctx.fillStyle = '#38bdf8'
+        ctx.fill()
+        ctx.strokeStyle = '#ffffff'
+        ctx.lineWidth = 1.2
+        ctx.stroke()
+      }
+    }
 
-  const maxT = Math.max(0.1, track[track.length - 1].t)
-  const alts = track.map((p) => p.relAlt)
+    if (showSpeed) {
+      const sampledSpd = sampleTrackSpeedAtTime(track, speeds, currentTimeSec)
+      if (typeof sampledSpd === 'number') {
+        ctx.beginPath()
+        ctx.arc(px, speedY(sampledSpd), 3.2, 0, Math.PI * 2)
+        ctx.fillStyle = '#f59e0b'
+        ctx.fill()
+        ctx.strokeStyle = '#ffffff'
+        ctx.lineWidth = 1.2
+        ctx.stroke()
+      }
+    }
+  }, [track, speeds, stats, currentTimeSec, showAlt, showSpeed, canvasWidth])
+
+  if (!stats || track.length < 2) return null
+
+  const liveAlt = sampleTrackAtTime(track, currentTimeSec)?.pt.relAlt
+  const liveSpeedMs = sampleTrackSpeedAtTime(track, speeds, currentTimeSec)
+
+  const toggleSeries = (series: 'alt' | 'speed'): void => {
+    if (series === 'alt') {
+      const next = !showAlt
+      setShowAlt(next)
+      if (!next && !showSpeed) setShowSpeed(true)
+    } else {
+      const next = !showSpeed
+      setShowSpeed(next)
+      if (!next && !showAlt) setShowAlt(true)
+    }
+  }
+
+  const seekAtClientX = (clientX: number, target: HTMLCanvasElement): void => {
+    const rect = target.getBoundingClientRect()
+    if (rect.width <= 0) return
+    const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
+    onSeek(frac * stats.maxT)
+  }
 
   return (
-    <div className="border-t border-slate-800 px-3 py-2 bg-[#0e1520] shrink-0">
-      <div className="flex items-center justify-between text-[11px] mb-1">
-        <span className="text-slate-400">Relative Altitude Profile (m) · Click to jump video &amp; map</span>
+    <div className="border-t border-slate-800 px-3 py-2 bg-[#0e1520] shrink-0 select-none">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] mb-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => toggleSeries('alt')}
+            title={lang === 'zh' ? '显示或隐藏相对高度曲线' : 'Toggle relative altitude curve'}
+            className={`px-1.5 py-0.5 rounded border font-mono tabular-nums flex items-center gap-1.5 transition ${
+              showAlt
+                ? 'bg-sky-500/15 border-sky-500/45 text-sky-200'
+                : 'bg-slate-900/70 border-slate-800 text-slate-500 hover:text-slate-300'
+            }`}
+          >
+            <span className={`w-2 h-2 rounded-full ${showAlt ? 'bg-sky-400' : 'bg-slate-600'}`} />
+            <span>{lang === 'zh' ? '高度' : 'ALT'}</span>
+            {liveAlt != null && <strong className={showAlt ? 'text-sky-300' : 'text-slate-500'}>{liveAlt.toFixed(1)}m</strong>}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => toggleSeries('speed')}
+            title={lang === 'zh' ? '显示或隐藏飞行速度曲线' : 'Toggle flying speed curve'}
+            className={`px-1.5 py-0.5 rounded border font-mono tabular-nums flex items-center gap-1.5 transition ${
+              showSpeed
+                ? 'bg-amber-500/15 border-amber-500/45 text-amber-200'
+                : 'bg-slate-900/70 border-slate-800 text-slate-500 hover:text-slate-300'
+            }`}
+          >
+            <span className={`w-2 h-2 rounded-full ${showSpeed ? 'bg-amber-400' : 'bg-slate-600'}`} />
+            <span>{lang === 'zh' ? '速度' : 'SPD'}</span>
+            {liveSpeedMs != null && (
+              <strong className={showSpeed ? 'text-amber-300' : 'text-slate-500'}>
+                {liveSpeedMs.toFixed(1)} m/s
+              </strong>
+            )}
+          </button>
+
+          <span className="text-slate-500 hidden lg:inline">
+            {lang === 'zh' ? '· 点击或拖动同步视频与地图' : '· Click or drag to sync video & map'}
+          </span>
+        </div>
+
         <span className="font-mono tabular-nums text-slate-400">
-          Min {Math.min(...alts).toFixed(1)}m · Max {Math.max(...alts).toFixed(1)}m
+          {showAlt && (
+            <>
+              Alt {stats.minAlt.toFixed(1)}–{stats.maxAlt.toFixed(1)}m
+            </>
+          )}
+          {showAlt && showSpeed && ' · '}
+          {showSpeed && (
+            <>
+              Max {stats.maxSpeed.toFixed(1)} m/s ({(stats.maxSpeed * 3.6).toFixed(0)} km/h)
+            </>
+          )}
         </span>
       </div>
+
       <canvas
         ref={canvasRef}
-        onClick={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect()
-          const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-          onSeek(frac * maxT)
+        onPointerDown={(e) => {
+          draggingRef.current = true
+          e.currentTarget.setPointerCapture(e.pointerId)
+          seekAtClientX(e.clientX, e.currentTarget)
         }}
-        className="w-full h-11 block cursor-pointer rounded bg-slate-950/50"
+        onPointerMove={(e) => {
+          if (!draggingRef.current) return
+          seekAtClientX(e.clientX, e.currentTarget)
+        }}
+        onPointerUp={(e) => {
+          draggingRef.current = false
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId)
+          }
+        }}
+        onPointerCancel={() => {
+          draggingRef.current = false
+        }}
+        className="w-full h-14 block cursor-pointer rounded bg-slate-950/60 border border-slate-800/70"
       />
     </div>
   )
@@ -151,10 +343,12 @@ export const MapView: React.FC = () => {
     return pois.find((p) => p.id === activePoiId) || pois[0] || null
   }, [pois, activePoiId])
 
-  // All bundles belonging to the clicked POI
+  // All unique assets belonging to the active POI (deduplicated across copied folders)
   const poiBundles = useMemo(() => {
     if (!activePoi) return []
-    return bundles.filter((b) => (b.poiKey || `${b.dateKey}_${b.folderName}`) === activePoi.id)
+    return dedupeBundlesByAsset(
+      bundles.filter((b) => (b.poiKey || `${b.dateKey}_${b.folderName}`) === activePoi.id)
+    )
   }, [bundles, activePoi])
 
   // Preload tracks & watch active POI folder for external file deletions
@@ -472,11 +666,12 @@ export const MapView: React.FC = () => {
           <GoogleFlightMap visibleBundles={visibleBundles} activeBundle={activeBundle} />
         </div>
 
-        {/* Synchronized Altitude Sparkline */}
+        {/* Synchronized Altitude & Flying Speed Sparkline */}
         {mapScope === 'routes' && activeTrack.length > 1 && (
-          <AltitudeSparkline
+          <FlightTelemetrySparkline
             track={activeTrack}
             currentTimeSec={currentTimeSec}
+            lang={lang}
             onSeek={(sec) => setCurrentTimeSec(sec)}
           />
         )}

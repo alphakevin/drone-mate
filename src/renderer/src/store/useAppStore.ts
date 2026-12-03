@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { setMediaBaseUrl } from '../utils/format'
+import { dedupeBundlesByAsset, setMediaBaseUrl } from '../utils/format'
+import { getPlaybackClockSnapshot, updatePlaybackClock } from '../utils/playbackClock'
 import type {
   AppSettings,
   DetectedDrive,
@@ -16,6 +17,44 @@ export type MainView = 'browse' | 'map'
 export type ListDisplayMode = 'grid' | 'list'
 export type MapDimension = '2d' | '3d'
 export type CameraSyncMode = 'pov' | 'chase' | 'free'
+
+export interface MapFocusRequest {
+  seq: number
+  poiIds: string[]
+  primaryPoiId: string
+}
+
+export interface PlaybackHandoff {
+  timeSec: number
+  playing: boolean
+}
+
+export interface EmbeddedPlaybackResume {
+  seq: number
+  bundleId: string
+  timeSec: number
+  playing: boolean
+}
+
+function findTreeNodeById(nodes: FolderTreeNode[], targetId: string | null): FolderTreeNode | null {
+  if (!targetId) return null
+  for (const n of nodes) {
+    if (n.id === targetId) return n
+    const child = findTreeNodeById(n.children, targetId)
+    if (child) return child
+  }
+  return null
+}
+
+function getBundlePoiKey(b: MediaBundle): string {
+  return b.poiKey || `${b.dateKey}_${b.folderName}`
+}
+
+function extractBundleIdFromBrowseSelection(selectedRowId: string | null): string | null {
+  if (!selectedRowId) return null
+  const sep = selectedRowId.indexOf('::')
+  return sep >= 0 ? selectedRowId.slice(0, sep) : selectedRowId
+}
 
 interface AppState {
   // Core Data
@@ -37,6 +76,8 @@ interface AppState {
   editingTagPoiKey: string | null
   fullscreenBundleId: string | null
   fullscreenPlaylistIds: string[]
+  fullscreenInitialPlayback: PlaybackHandoff | null
+  embeddedPlaybackResume: EmbeddedPlaybackResume | null
   toastMessage: string | null
   toastVariant: 'info' | 'warning'
 
@@ -66,6 +107,7 @@ interface AppState {
   savedMapCamera: { center: { lat: number; lng: number }; zoom: number } | null
   savedPoisCamera: { center: { lat: number; lng: number }; zoom: number } | null
   mapFitRequestSeq: number
+  mapFocusRequest: MapFocusRequest | null
 
   // Actions
   bootstrap: () => Promise<void>
@@ -85,7 +127,8 @@ interface AppState {
   setMapScope: (s: 'pois' | 'routes') => void
   selectPoi: (poiId: string, zoomToRoutes?: boolean) => void
   selectMapBundle: (bundleId: string) => void
-  jumpBundleToMap: (bundle: MediaBundle) => void
+  openMapFromBrowse: (targetTreeId?: string | null) => void
+  jumpBundleToMap: (bundle: MediaBundle, resumePlayback?: PlaybackHandoff) => void
   jumpPoiToBrowse: (poi: PoiCluster) => void
   setMapDeviceFilter: (d: string | 'all') => void
   setPoiMode: (m: ListDisplayMode) => void
@@ -105,8 +148,8 @@ interface AppState {
   openEditTagModal: (poiKey: string) => void
   closeEditTagModal: () => void
   saveVirtualTag: (poiKey: string, tagName: string, dateKey: string) => Promise<void>
-  openFullscreen: (bundleId: string, playlistIds?: string[]) => void
-  closeFullscreen: () => void
+  openFullscreen: (bundleId: string, playlistIds?: string[], initialPlayback?: PlaybackHandoff) => void
+  closeFullscreen: (exitPlayback?: { bundleId: string; timeSec: number; playing: boolean }) => void
   setConnectedDrives: (drives: DetectedDrive[]) => void
   setScanProgress: (ev: ScanProgressEvent | null) => void
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>
@@ -143,6 +186,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   editingTagPoiKey: null,
   fullscreenBundleId: null,
   fullscreenPlaylistIds: [],
+  fullscreenInitialPlayback: null,
+  embeddedPlaybackResume: null,
   toastMessage: null,
   toastVariant: 'info',
 
@@ -170,6 +215,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   savedMapCamera: null,
   savedPoisCamera: null,
   mapFitRequestSeq: 0,
+  mapFocusRequest: null,
 
   showToast: (msg, variant = 'info') => {
     set({ toastMessage: msg, toastVariant: variant })
@@ -336,7 +382,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     }))
   },
 
-  setMainView: (mainView) => set({ mainView }),
+  setMainView: (mainView) => {
+    if (mainView === 'map' && get().mainView !== 'map') {
+      get().openMapFromBrowse()
+      return
+    }
+    set({ mainView })
+  },
   setSearchQuery: (searchQuery) => set({ searchQuery }),
   setSelectedTreeId: (selectedTreeId) => set({ selectedTreeId }),
   setBrowseMode: (browseMode) => set({ browseMode }),
@@ -346,10 +398,41 @@ export const useAppStore = create<AppState>((set, get) => ({
   setBrowseKind: (browseKind) => set({ browseKind }),
   setSelectedBrowseBundleId: (selectedBrowseBundleId) => set({ selectedBrowseBundleId }),
 
-  setMapScope: (mapScope) => set({ mapScope }),
+  setMapScope: (mapScope) => {
+    const state = get()
+    if (mapScope === 'pois') {
+      const activePoi = state.pois.find((p) => p.id === state.activePoiId) || state.pois[0] || null
+      const nextSeq = (state.mapFocusRequest?.seq ?? 0) + 1
+      set({
+        mapScope,
+        mapDimension: '2d',
+        ...(activePoi
+          ? {
+              activePoiId: activePoi.id,
+              mapFocusRequest: {
+                seq: nextSeq,
+                poiIds: [activePoi.id],
+                primaryPoiId: activePoi.id
+              }
+            }
+          : {})
+      })
+      return
+    }
+    if (mapScope === 'routes') {
+      const targetPoiId = state.activePoiId || state.pois[0]?.id || null
+      if (targetPoiId) {
+        const poiBundles = dedupeBundlesByAsset(
+          state.bundles.filter((b) => getBundlePoiKey(b) === targetPoiId)
+        )
+        poiBundles.filter((b) => b.hasTrack).forEach((b) => void get().ensureTrackLoaded(b.id))
+      }
+    }
+    set({ mapScope })
+  },
 
   selectPoi: (poiId, zoomToRoutes = false) => {
-    const bundles = get().bundles.filter((b) => (b.poiKey || `${b.dateKey}_${b.folderName}`) === poiId)
+    const bundles = dedupeBundlesByAsset(get().bundles.filter((b) => getBundlePoiKey(b) === poiId))
     const first = bundles[0] || null
     set({
       activePoiId: poiId,
@@ -375,20 +458,120 @@ export const useAppStore = create<AppState>((set, get) => ({
       })
   },
 
-  jumpBundleToMap: (bundle) => {
-    const poiId = bundle.poiKey || `${bundle.dateKey}_${bundle.folderName}`
-    const poiBundles = get().bundles.filter((b) => (b.poiKey || `${b.dateKey}_${b.folderName}`) === poiId)
+  openMapFromBrowse: (targetTreeId) => {
+    const state = get()
+    const effectiveTreeId = targetTreeId !== undefined ? targetTreeId : state.selectedTreeId
+    const node = findTreeNodeById(state.tree, effectiveTreeId)
+
+    let matchedPois: PoiCluster[] = []
+    if (!node || node.kind === 'universal-root') {
+      matchedPois = state.pois
+    } else if (node.kind === 'universal-trip') {
+      const exact = state.pois.find((p) => p.id === node.path)
+      matchedPois = exact ? [exact] : []
+    } else if (node.kind === 'root') {
+      const keys = new Set(state.bundles.filter((b) => b.rootId === node.rootId).map(getBundlePoiKey))
+      matchedPois = state.pois.filter((p) => keys.has(p.id))
+    } else {
+      const prefix = node.path.toLowerCase()
+      const keys = new Set(
+        state.bundles
+          .filter((b) => {
+            const fp = b.folderPath.toLowerCase()
+            return fp === prefix || fp.startsWith(prefix + '\\') || fp.startsWith(prefix + '/')
+          })
+          .map(getBundlePoiKey)
+      )
+      matchedPois = state.pois.filter((p) => keys.has(p.id))
+    }
+
+    if (matchedPois.length === 0) {
+      const lang = state.settings?.language || 'en'
+      set({
+        mainView: 'map',
+        mapScope: 'pois',
+        mapDimension: '2d'
+      })
+      if (state.pois.length > 0 && node && node.kind !== 'universal-root') {
+        state.showToast(
+          lang === 'zh'
+            ? '所选目录或虚拟标签暂无 GPS 坐标信息'
+            : 'No GPS locations found in the selected folder or Virtual Tag',
+          'info'
+        )
+      }
+      return
+    }
+
+    const selectedBundleId = extractBundleIdFromBrowseSelection(state.selectedBrowseBundleId)
+    const selectedBundle = selectedBundleId ? state.bundles.find((b) => b.id === selectedBundleId) || null : null
+    const selectedBundlePoiKey = selectedBundle ? getBundlePoiKey(selectedBundle) : null
+
+    const primaryPoi =
+      matchedPois.length === 1
+        ? matchedPois[0]
+        : (selectedBundlePoiKey && matchedPois.find((p) => p.id === selectedBundlePoiKey)) || matchedPois[0]
+
+    const poiBundles = dedupeBundlesByAsset(state.bundles.filter((b) => getBundlePoiKey(b) === primaryPoi.id))
+    const selectedSig = selectedBundle
+      ? `${selectedBundle.baseName.trim().toLowerCase()}|${selectedBundle.dateKey}|${selectedBundle.kind}`
+      : null
+    const matchingPrimaryBundle =
+      selectedSig && selectedBundle && getBundlePoiKey(selectedBundle) === primaryPoi.id
+        ? poiBundles.find(
+            (b) => `${b.baseName.trim().toLowerCase()}|${b.dateKey}|${b.kind}` === selectedSig
+          )
+        : null
+    const preferredBundleId = matchingPrimaryBundle?.id ?? poiBundles[0]?.id ?? null
+
+    const nextSeq = (state.mapFocusRequest?.seq ?? 0) + 1
+
     set({
       mainView: 'map',
-      mapScope: 'routes',
-      activePoiId: poiId,
-      activeMapBundleId: bundle.id,
+      mapScope: 'pois',
+      mapDimension: '2d',
+      activePoiId: primaryPoi.id,
+      activeMapBundleId: preferredBundleId,
       poiLens: 'all',
       poiOrient: 'all',
       poiKind: 'all',
       mapDeviceFilter: 'all',
-      currentTimeSec: 0
+      currentTimeSec: 0,
+      mapFocusRequest: {
+        seq: nextSeq,
+        poiIds: matchedPois.map((p) => p.id),
+        primaryPoiId: primaryPoi.id
+      }
     })
+
+    // Preload tracks for the selected POI so switching to Flight Routes is instant
+    poiBundles.filter((b) => b.hasTrack).forEach((b) => void get().ensureTrackLoaded(b.id))
+  },
+
+  jumpBundleToMap: (bundle, resumePlayback) => {
+    const poiId = getBundlePoiKey(bundle)
+    const poiBundles = dedupeBundlesByAsset(get().bundles.filter((b) => getBundlePoiKey(b) === poiId))
+    const sig = `${bundle.baseName.trim().toLowerCase()}|${bundle.dateKey}|${bundle.kind}`
+    const canonicalBundle =
+      poiBundles.find((b) => `${b.baseName.trim().toLowerCase()}|${b.dateKey}|${b.kind}` === sig) || bundle
+    const timeSec = resumePlayback ? Math.max(0, resumePlayback.timeSec) : 0
+    const playing = Boolean(resumePlayback?.playing)
+    const nextResumeSeq = (get().embeddedPlaybackResume?.seq ?? 0) + 1
+    set({
+      mainView: 'map',
+      mapScope: 'routes',
+      activePoiId: poiId,
+      activeMapBundleId: canonicalBundle.id,
+      poiLens: 'all',
+      poiOrient: 'all',
+      poiKind: 'all',
+      mapDeviceFilter: 'all',
+      currentTimeSec: timeSec,
+      embeddedPlaybackResume: resumePlayback
+        ? { seq: nextResumeSeq, bundleId: canonicalBundle.id, timeSec, playing }
+        : null
+    })
+    updatePlaybackClock({ bundleId: canonicalBundle.id, timeSec, playing })
     poiBundles.filter((b) => b.hasTrack).forEach((b) => void get().ensureTrackLoaded(b.id))
   },
 
@@ -396,7 +579,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const firstPath = poi.folderPaths[0]
     set({
       mainView: 'browse',
-      selectedTreeId: firstPath ? `dir::${firstPath}` : `universal::${poi.name}`
+      selectedTreeId: firstPath ? `dir::${firstPath}` : `universal::${poi.id}`
     })
   },
 
@@ -431,10 +614,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ pois: res.pois, tree: res.tree })
     get().showToast(`Tag updated: ${tagName}`)
   },
-  openFullscreen: (bundleId, playlistIds) => {
-    const b = get().bundles.find((x) => x.id === bundleId)
+  openFullscreen: (bundleId, playlistIds, initialPlayback) => {
+    const state = get()
+    const b = state.bundles.find((x) => x.id === bundleId)
     if (!b) return
-    const useMaster = get().settings?.fullscreenVideoSource === 'master'
+    const useMaster = state.settings?.fullscreenVideoSource === 'master'
     const targetPath =
       b.kind === 'video'
         ? useMaster
@@ -442,19 +626,90 @@ export const useAppStore = create<AppState>((set, get) => ({
           : b.proxyPath || b.masterPath
         : b.proxyPath || b.masterPath
 
+    // Synchronously capture handoff playback state before pausing embedded player / maps
+    let resolvedPlayback: PlaybackHandoff | null = null
+    if (b.kind === 'video') {
+      if (initialPlayback) {
+        resolvedPlayback = {
+          timeSec: Math.max(0, initialPlayback.timeSec),
+          playing: Boolean(initialPlayback.playing)
+        }
+      } else if (
+        !state.fullscreenBundleId &&
+        state.mainView === 'map' &&
+        state.activeMapBundleId === bundleId
+      ) {
+        const snap = getPlaybackClockSnapshot(bundleId)
+        resolvedPlayback = snap
+          ? { timeSec: Math.max(0, snap.timeSec), playing: snap.playing }
+          : { timeSec: Math.max(0, state.currentTimeSec), playing: false }
+      } else {
+        resolvedPlayback = { timeSec: 0, playing: true }
+      }
+    }
+
+    // Stop map playback clock immediately when transitioning into fullscreen
+    if (!state.fullscreenBundleId) {
+      updatePlaybackClock({ playing: false })
+    }
+
     // Always stat file first before entering full-screen playing mode
     void get()
       .handleMissingSource(b, targetPath)
       .then((wasMissing) => {
         if (wasMissing) return
+        updatePlaybackClock({ playing: false })
         set({
           fullscreenBundleId: bundleId,
-          fullscreenPlaylistIds: playlistIds && playlistIds.length > 0 ? playlistIds : [bundleId]
+          fullscreenPlaylistIds: playlistIds && playlistIds.length > 0 ? playlistIds : [bundleId],
+          fullscreenInitialPlayback: resolvedPlayback
         })
         if (b.hasTrack) void get().ensureTrackLoaded(bundleId)
       })
   },
-  closeFullscreen: () => set({ fullscreenBundleId: null }),
+  closeFullscreen: (exitPlayback) => {
+    const state = get()
+    if (exitPlayback && state.mainView === 'map') {
+      const targetBundle = state.bundles.find((b) => b.id === exitPlayback.bundleId)
+      const timeSec = Math.max(0, exitPlayback.timeSec)
+      const playing = Boolean(exitPlayback.playing)
+      const nextResumeSeq = (state.embeddedPlaybackResume?.seq ?? 0) + 1
+      const nextPoiId = targetBundle ? getBundlePoiKey(targetBundle) : state.activePoiId
+
+      set({
+        fullscreenBundleId: null,
+        fullscreenInitialPlayback: null,
+        ...(targetBundle
+          ? {
+              activePoiId: nextPoiId,
+              activeMapBundleId: targetBundle.id
+            }
+          : {}),
+        currentTimeSec: timeSec,
+        embeddedPlaybackResume: {
+          seq: nextResumeSeq,
+          bundleId: exitPlayback.bundleId,
+          timeSec,
+          playing
+        }
+      })
+
+      updatePlaybackClock({
+        bundleId: exitPlayback.bundleId,
+        timeSec,
+        playing
+      })
+      if (targetBundle?.hasTrack) {
+        void get().ensureTrackLoaded(targetBundle.id)
+      }
+      return
+    }
+
+    set({
+      fullscreenBundleId: null,
+      fullscreenInitialPlayback: null
+    })
+  },
   setConnectedDrives: (connectedDrives) => set({ connectedDrives }),
   setScanProgress: (scanProgress) => set({ scanProgress }),
 

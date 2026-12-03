@@ -5,6 +5,7 @@ import crypto from 'crypto'
 import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron'
 import { SettingsService } from './services/settings'
 import { CatalogService, formatIsoDate } from './services/catalog'
+import { isFolderPoiKey } from './services/poiKey'
 import { ThumbnailService } from './services/thumbnails'
 import { scanLibraryRoot, scanSingleFolder } from './services/scanner'
 import { GeocoderService } from './services/geocoder'
@@ -67,6 +68,8 @@ async function enrichVirtualPlaceTagsAsync(): Promise<void> {
     const targets = pois.filter((p) => {
       if (existingTags.has(p.id)) return false
       if (!Number.isFinite(p.lat) || !Number.isFinite(p.lng)) return false
+      // Skip explicit named folder POIs (their folder name is already the POI identity)
+      if (isFolderPoiKey(p.id)) return false
       // Skip already-named Organized folders like "2026-10-24 黄河壶口瀑布"
       const isAlreadyNamed = /^\d{4}-?\d{2}-?\d{2}\s+\S+/.test(p.name) && !GENERIC_FOLDER_RE.test(p.name)
       if (isAlreadyNamed) return false

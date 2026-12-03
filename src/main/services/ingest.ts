@@ -3,6 +3,7 @@ import path from 'path'
 import { countMediaFiles, scanLibraryRoot } from './scanner'
 import { fingerprintMediaDrive } from './driveWatcher'
 import { haversineKm, type GeocoderService } from './geocoder'
+import { AUTO_VIRTUAL_TAG_MERGE_RADIUS_KM } from './poiKey'
 import type { CatalogService } from './catalog'
 import type { SettingsService } from './settings'
 import type {
@@ -128,32 +129,85 @@ export class IngestService {
     const existingKeys = this.catalog.getExistingDedupKeys()
     const lang = this.settings.getSettings().language
 
-    // Group by dateKey + 3km spatial clustering (so multi-spot days split cleanly!)
+    // Group by dateKey + same-day nearby spatial clustering (using running centroid)
     const rawClusters: Array<{
       dateKey: string
       lat?: number
       lng?: number
+      sumLat: number
+      sumLng: number
+      gpsCount: number
       bundles: MediaBundle[]
     }> = []
 
     const sorted = allBundles.sort((a, b) => a.capturedAt.localeCompare(b.capturedAt))
     for (const b of sorted) {
-      let target = rawClusters.find((c) => {
-        if (c.dateKey !== b.dateKey) return false
-        if (typeof c.lat === 'number' && typeof c.lng === 'number' && typeof b.lat === 'number' && typeof b.lng === 'number') {
-          return haversineKm(c.lat, c.lng, b.lat, b.lng) <= 3.5
+      const bHasGps =
+        typeof b.lat === 'number' &&
+        typeof b.lng === 'number' &&
+        (Math.abs(b.lat) > 0.0001 || Math.abs(b.lng) > 0.0001)
+
+      let target: (typeof rawClusters)[number] | null = null
+      let bestDist = AUTO_VIRTUAL_TAG_MERGE_RADIUS_KM
+
+      for (const c of rawClusters) {
+        if (c.dateKey !== b.dateKey) continue
+        if (c.gpsCount > 0 && bHasGps) {
+          const d = haversineKm(c.lat!, c.lng!, b.lat!, b.lng!)
+          if (d <= bestDist) {
+            bestDist = d
+            target = c
+          }
+        } else if (!target && (!bHasGps || c.gpsCount === 0)) {
+          target = c
         }
-        return true
-      })
+      }
 
       if (!target) {
-        target = { dateKey: b.dateKey, lat: b.lat, lng: b.lng, bundles: [] }
+        target = {
+          dateKey: b.dateKey,
+          lat: bHasGps ? b.lat : undefined,
+          lng: bHasGps ? b.lng : undefined,
+          sumLat: bHasGps ? b.lat! : 0,
+          sumLng: bHasGps ? b.lng! : 0,
+          gpsCount: bHasGps ? 1 : 0,
+          bundles: [b]
+        }
         rawClusters.push(target)
+      } else {
+        target.bundles.push(b)
+        if (bHasGps) {
+          target.sumLat += b.lat!
+          target.sumLng += b.lng!
+          target.gpsCount += 1
+          target.lat = target.sumLat / target.gpsCount
+          target.lng = target.sumLng / target.gpsCount
+        }
       }
-      target.bundles.push(b)
-      if (target.lat == null && typeof b.lat === 'number') {
-        target.lat = b.lat
-        target.lng = b.lng
+    }
+
+    // Merge any two same-day clusters whose centroids ended up within AUTO_VIRTUAL_TAG_MERGE_RADIUS_KM
+    let mergedAny = true
+    while (mergedAny && rawClusters.length > 1) {
+      mergedAny = false
+      for (let i = 0; i < rawClusters.length && !mergedAny; i++) {
+        const a = rawClusters[i]
+        if (a.gpsCount === 0) continue
+        for (let j = i + 1; j < rawClusters.length; j++) {
+          const c = rawClusters[j]
+          if (c.dateKey !== a.dateKey || c.gpsCount === 0) continue
+          if (haversineKm(a.lat!, a.lng!, c.lat!, c.lng!) <= AUTO_VIRTUAL_TAG_MERGE_RADIUS_KM) {
+            a.bundles.push(...c.bundles)
+            a.sumLat += c.sumLat
+            a.sumLng += c.sumLng
+            a.gpsCount += c.gpsCount
+            a.lat = a.sumLat / a.gpsCount
+            a.lng = a.sumLng / a.gpsCount
+            rawClusters.splice(j, 1)
+            mergedAny = true
+            break
+          }
+        }
       }
     }
 

@@ -2,6 +2,14 @@ import fs from 'fs'
 import path from 'path'
 import initSqlJs, { type Database } from 'sql.js'
 import { app } from 'electron'
+import {
+  DATED_TRIP_FOLDER_RE,
+  dedupeBundlesByAsset,
+  getBundleAssetSignature,
+  isFolderPoiKey,
+  mergeAutoVirtualTagBundles,
+  resolveBundlePoiKey
+} from './poiKey'
 import type { FolderTreeNode, LibraryRoot, MediaBundle, PoiCluster, TelemetryPoint } from '@shared/types'
 
 export function formatIsoDate(dateKey: string): string {
@@ -303,14 +311,30 @@ export class CatalogService {
     cols.forEach((c, idx) => {
       map[c] = row[idx]
     })
+    const folderPath = String(map.folder_path)
+    const folderName = String(map.folder_name)
+    const deviceName = String(map.device_name)
+    const dateKey = String(map.date_key)
+    const lat = map.lat != null ? Number(map.lat) : undefined
+    const lng = map.lng != null ? Number(map.lng) : undefined
+    const storedPoiKey = map.poi_key ? String(map.poi_key) : undefined
+    const canonicalPoiKey = resolveBundlePoiKey({
+      folderPath,
+      folderName,
+      dateKey,
+      deviceName,
+      lat,
+      lng,
+      existingPoiKey: storedPoiKey
+    })
     return {
       id: String(map.id),
       rootId: String(map.root_id),
-      folderPath: String(map.folder_path),
-      folderName: String(map.folder_name),
+      folderPath,
+      folderName,
       baseName: String(map.base_name),
       kind: map.kind as MediaBundle['kind'],
-      deviceName: String(map.device_name),
+      deviceName,
       cameraSerial: map.camera_serial ? String(map.camera_serial) : undefined,
       masterPath: String(map.master_path),
       proxyPath: map.proxy_path ? String(map.proxy_path) : undefined,
@@ -318,7 +342,7 @@ export class CatalogService {
       sidecars: JSON.parse(String(map.sidecars_json || '[]')),
       totalSize: Number(map.total_size || 0),
       capturedAt: String(map.captured_at),
-      dateKey: String(map.date_key),
+      dateKey,
       durationSec: map.duration_sec != null ? Number(map.duration_sec) : undefined,
       width: map.width != null ? Number(map.width) : undefined,
       height: map.height != null ? Number(map.height) : undefined,
@@ -329,8 +353,8 @@ export class CatalogService {
       fnum: map.fnum != null ? Number(map.fnum) : undefined,
       ev: map.ev != null ? Number(map.ev) : undefined,
       colorMode: map.color_mode ? String(map.color_mode) : undefined,
-      lat: map.lat != null ? Number(map.lat) : undefined,
-      lng: map.lng != null ? Number(map.lng) : undefined,
+      lat,
+      lng,
       relAlt: map.rel_alt != null ? Number(map.rel_alt) : undefined,
       absAlt: map.abs_alt != null ? Number(map.abs_alt) : undefined,
       gimbalYaw: map.gimbal_yaw != null ? Number(map.gimbal_yaw) : undefined,
@@ -339,7 +363,7 @@ export class CatalogService {
       hasTrack: Number(map.has_track) === 1,
       trackPointsCount: Number(map.track_points_count || 0),
       starred: Number(map.starred) === 1,
-      poiKey: map.poi_key ? String(map.poi_key) : undefined
+      poiKey: canonicalPoiKey
     }
   }
 
@@ -347,7 +371,9 @@ export class CatalogService {
     if (!this.db) return []
     const res = this.db.exec('SELECT * FROM bundles ORDER BY captured_at DESC, base_name ASC')
     if (!res[0]) return []
-    return res[0].values.map((r) => this.rowToBundle(res[0].columns, r))
+    const bundles = res[0].values.map((r) => this.rowToBundle(res[0].columns, r))
+    const virtualTags = this.getVirtualTags()
+    return mergeAutoVirtualTagBundles(bundles, virtualTags)
   }
 
   public getBundleById(bundleId: string): MediaBundle | null {
@@ -467,7 +493,8 @@ export class CatalogService {
     }
 
     const clusters: PoiCluster[] = []
-    for (const [key, list] of grouped.entries()) {
+    for (const [key, rawList] of grouped.entries()) {
+      const list = dedupeBundlesByAsset(rawList)
       let sumLat = 0
       let sumLng = 0
       let maxAbsAlt = 0
@@ -489,13 +516,25 @@ export class CatalogService {
         if (b.focalLength) lenses.add(b.focalLength)
         folderPaths.add(b.folderPath)
       }
+      // Include secondary duplicate folder paths after primary ones
+      for (const b of rawList) {
+        folderPaths.add(b.folderPath)
+      }
 
-      // Priority: 1) Virtual Date/Place Tag in SQLite, 2) Organized folder name, 3) date + folder fallback
-      const rawName =
-        virtualTags.get(key) ||
-        list.find((b) => /^\d{8}\s+/.test(b.folderName))?.folderName ||
-        list[0].folderName
-      const niceName = formatVirtualTagName(rawName, list[0].dateKey)
+      // Priority: 1) User-edited Virtual Tag in SQLite, 2) Exact folder name for folder POIs,
+      // 3) Dated organized folder name, 4) date + folder fallback
+      const customTag = virtualTags.get(key)
+      let niceName: string
+      if (customTag) {
+        niceName = formatVirtualTagName(customTag, list[0].dateKey)
+      } else if (isFolderPoiKey(key)) {
+        niceName = list[0].folderName
+      } else {
+        const rawName =
+          list.find((b) => DATED_TRIP_FOLDER_RE.test(b.folderName))?.folderName ||
+          list[0].folderName
+        niceName = formatVirtualTagName(rawName, list[0].dateKey)
+      }
 
       clusters.push({
         id: key,
@@ -527,8 +566,9 @@ export class CatalogService {
     const tree: FolderTreeNode[] = []
 
     // 1. Virtual Date & Place Tags across all devices (exclude raw PANORAMA & HYPERLAPSE sequence dirs)
-    // Group by poiKey so every distinct date + shooting location cluster is independently editable!
-    const byPoi = new Map<string, { name: string; count: number; dateKey: string }>()
+    // Group by deduplicated poiKey and count unique assets so duplicate copies never inflate or split tags!
+    const byPoi = new Map<string, MediaBundle[]>()
+    const allVirtualAssetSigs = new Set<string>()
     for (const b of bundles) {
       if (
         b.kind === 'panorama' ||
@@ -537,24 +577,29 @@ export class CatalogService {
       ) {
         continue
       }
+      allVirtualAssetSigs.add(getBundleAssetSignature(b))
       const key = b.poiKey || `${b.dateKey}_${b.folderName}`
-      const rawTag =
-        virtualTags.get(key) ||
-        (/^\d{8}\s+/.test(b.folderName) ? b.folderName : b.folderName)
-      const tagName = formatVirtualTagName(rawTag, b.dateKey)
-      const existing = byPoi.get(key)
-      if (existing) {
-        existing.count++
-      } else {
-        byPoi.set(key, { name: tagName, count: 1, dateKey: b.dateKey })
-      }
+      const arr = byPoi.get(key) || []
+      arr.push(b)
+      byPoi.set(key, arr)
     }
-    const universalChildren: FolderTreeNode[] = Array.from(byPoi.entries())
-      .sort((a, b) => b[1].name.localeCompare(a[1].name))
-      .map(([poiKey, info]) => ({
-        id: `universal::${poiKey}`,
+    const universalEntries: Array<{ poiKey: string; name: string; count: number }> = []
+    for (const [poiKey, rawItems] of byPoi.entries()) {
+      const uniqueItems = dedupeBundlesByAsset(rawItems)
+      const primary = uniqueItems[0]
+      const rawTag =
+        virtualTags.get(poiKey) ||
+        uniqueItems.find((b) => DATED_TRIP_FOLDER_RE.test(b.folderName))?.folderName ||
+        primary.folderName
+      const tagName = formatVirtualTagName(rawTag, primary.dateKey)
+      universalEntries.push({ poiKey, name: tagName, count: uniqueItems.length })
+    }
+    const universalChildren: FolderTreeNode[] = universalEntries
+      .sort((a, b) => b.name.localeCompare(a.name))
+      .map((info) => ({
+        id: `universal::${info.poiKey}`,
         name: info.name,
-        path: poiKey, // stores exact poiKey for crisp selection & editing!
+        path: info.poiKey, // stores exact poiKey for crisp selection & editing!
         rootId: 'universal',
         kind: 'universal-trip',
         count: info.count,
@@ -567,7 +612,7 @@ export class CatalogService {
       path: 'universal',
       rootId: 'universal',
       kind: 'universal-root',
-      count: bundles.length,
+      count: allVirtualAssetSigs.size,
       children: universalChildren
     })
 

@@ -3,6 +3,7 @@ import path from 'path'
 import crypto from 'crypto'
 import { parseDjiSrt } from './srtParser'
 import { parsePhotoMetadata } from './exifParser'
+import { mergeAutoVirtualTagBundles, resolveBundlePoiKey } from './poiKey'
 import type {
   LibraryRoot,
   MediaBundle,
@@ -257,14 +258,25 @@ export async function scanLibraryRoot(
           if (s) totalSize += s.size
         }
 
+        const seqFolderPath = path.dirname(dirPath)
+        const seqDeviceName = meta.productName || defaultDevice
+        const seqPoiKey = resolveBundlePoiKey({
+          folderPath: seqFolderPath,
+          folderName: parentName,
+          dateKey,
+          deviceName: seqDeviceName,
+          lat: meta.lat,
+          lng: meta.lng
+        })
+
         bundles.push({
           id: bundleId,
           rootId: root.id,
-          folderPath: path.dirname(dirPath),
+          folderPath: seqFolderPath,
           folderName: parentName,
           baseName: `${parentName}_${dirName}`,
           kind,
-          deviceName: meta.productName || defaultDevice,
+          deviceName: seqDeviceName,
           cameraSerial: meta.cameraSerial,
           masterPath: firstJpg,
           proxyPath: firstJpg,
@@ -290,7 +302,7 @@ export async function scanLibraryRoot(
           hasTrack: seqPoints.length > 1,
           trackPointsCount: seqPoints.length,
           starred: false,
-          poiKey: `${dateKey}_${parentName}_${dirName}`
+          poiKey: seqPoiKey
         })
       }
       return
@@ -438,14 +450,15 @@ export async function scanLibraryRoot(
         flightYaw = meta.flightYaw
       }
 
-      // Compute POI cluster key: if inside an Organized folder like "20261024 黄河壶口瀑布", group cleanly by folder!
-      // Otherwise group by date + ~5km GPS grid so raw DCIM folders also cluster cleanly on the map.
-      const isOrganizedTrip = /^\d{8}\s+/.test(dirName)
-      const poiKey = isOrganizedTrip
-        ? dirName
-        : typeof lat === 'number' && typeof lng === 'number'
-          ? `${dateKey}_${(lat * 20).toFixed(0)}_${(lng * 20).toFixed(0)}`
-          : `${dateKey}_${dirName}`
+      // Compute canonical POI key representing the folder or Virtual Tag (not individual shooting spots)
+      const poiKey = resolveBundlePoiKey({
+        folderPath: dirPath,
+        folderName: dirName,
+        dateKey,
+        deviceName,
+        lat,
+        lng
+      })
 
       bundles.push({
         id: bundleId,
@@ -495,6 +508,9 @@ export async function scanLibraryRoot(
   }
 
   await walkDir(root.path)
+
+  // Merge nearby same-day positions in raw camera folders into unified Virtual Tags
+  mergeAutoVirtualTagBundles(bundles)
 
   if (onProgress) {
     onProgress({

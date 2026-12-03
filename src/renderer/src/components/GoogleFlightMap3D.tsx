@@ -137,7 +137,8 @@ function cameraPoseDelta(a: Camera3DPose, b: Camera3DPose): number {
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export const GoogleFlightMap3D: React.FC<Props> = ({ visibleBundles, activeBundle }) => {
   const apiLoaded = useApiIsLoaded()
-  const { tracks, mapLayer, cameraSyncMode, currentTimeSec, selectMapBundle } = useAppStore()
+  const { tracks, mapLayer, cameraSyncMode, currentTimeSec, fullscreenBundleId, selectMapBundle } = useAppStore()
+  const isFullscreenOpen = Boolean(fullscreenBundleId)
 
   const hostRef = useRef<HTMLDivElement | null>(null)
   const map3dRef = useRef<any>(null)
@@ -322,7 +323,8 @@ export const GoogleFlightMap3D: React.FC<Props> = ({ visibleBundles, activeBundl
     currentTimeSec,
     cameraSyncMode,
     altOffsetM,
-    yawOffsetDeg
+    yawOffsetDeg,
+    isFullscreenOpen
   })
   syncRefs.current = {
     activeBundle,
@@ -330,13 +332,16 @@ export const GoogleFlightMap3D: React.FC<Props> = ({ visibleBundles, activeBundl
     currentTimeSec,
     cameraSyncMode,
     altOffsetM,
-    yawOffsetDeg
+    yawOffsetDeg,
+    isFullscreenOpen
   }
 
-  // Wake the interpolator whenever any manual control (seek, trim slider, clip, camera mode) changes
+  // Wake the interpolator whenever any manual control (seek, trim slider, clip, camera mode) or fullscreen state changes
   useEffect(() => {
-    wakeRef.current?.()
-  }, [activeBundle?.id, activeTrack, currentTimeSec, cameraSyncMode, altOffsetM, yawOffsetDeg])
+    if (!isFullscreenOpen) {
+      wakeRef.current?.()
+    }
+  }, [activeBundle?.id, activeTrack, currentTimeSec, cameraSyncMode, altOffsetM, yawOffsetDeg, isFullscreenOpen])
 
   useEffect(() => {
     const map3d = map3dRef.current
@@ -402,6 +407,7 @@ export const GoogleFlightMap3D: React.FC<Props> = ({ visibleBundles, activeBundl
     }
 
     const wake = (): void => {
+      if (syncRefs.current.isFullscreenOpen) return
       if (!needsAnimate) {
         needsAnimate = true
         lastFrameMs = performance.now()
@@ -410,6 +416,10 @@ export const GoogleFlightMap3D: React.FC<Props> = ({ visibleBundles, activeBundl
     }
 
     const step = (now: number): void => {
+      if (syncRefs.current.isFullscreenOpen) {
+        needsAnimate = false
+        return
+      }
       const dt = Math.min(0.1, Math.max(0.001, (now - lastFrameMs) / 1000))
       lastFrameMs = now
 

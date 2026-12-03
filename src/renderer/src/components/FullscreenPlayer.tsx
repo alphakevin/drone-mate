@@ -18,7 +18,14 @@ import {
 } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
 import { revealInOsLabel, t } from '../i18n'
-import { formatBytes, formatTimecode, mediaUrl, sampleTrackAtTime } from '../utils/format'
+import {
+  computeTrackSpeeds,
+  formatBytes,
+  formatTimecode,
+  mediaUrl,
+  sampleTrackAtTime,
+  sampleTrackSpeedAtTime
+} from '../utils/format'
 
 export const FullscreenPlayer: React.FC = () => {
   const {
@@ -27,19 +34,21 @@ export const FullscreenPlayer: React.FC = () => {
     tracks,
     fullscreenBundleId,
     fullscreenPlaylistIds,
+    fullscreenInitialPlayback,
     openFullscreen,
     closeFullscreen,
     toggleStar,
     jumpBundleToMap,
     ensureTrackLoaded,
-    handleMissingSource,
-    setCurrentTimeSec
+    handleMissingSource
   } = useAppStore()
 
   const lang = settings?.language || 'en'
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const pendingPlaybackRef = useRef<{ timeSec: number; playing: boolean } | null>(null)
+  const latestPlaybackRef = useRef<{ timeSec: number; playing: boolean }>({ timeSec: 0, playing: false })
 
-  const [useMaster, setUseMaster] = useState(false)
+  const [useMaster, setUseMaster] = useState(() => settings?.fullscreenVideoSource === 'master')
   const [showHud, setShowHud] = useState(true)
   const [playing, setPlaying] = useState(false)
   const [muted, setMuted] = useState(false)
@@ -47,6 +56,7 @@ export const FullscreenPlayer: React.FC = () => {
   const [timeSec, setTimeSec] = useState(0)
   const [duration, setDuration] = useState(0)
   const [mediaError, setMediaError] = useState<string | null>(null)
+  latestPlaybackRef.current = { timeSec, playing }
 
   // Photo zoom & pan state
   const [zoom, setZoom] = useState(1)
@@ -63,17 +73,46 @@ export const FullscreenPlayer: React.FC = () => {
   const hasNext = currentIdx >= 0 && currentIdx < fullscreenPlaylistIds.length - 1
 
   const goPrev = (): void => {
-    if (hasPrev) openFullscreen(fullscreenPlaylistIds[currentIdx - 1], fullscreenPlaylistIds)
+    if (hasPrev) {
+      openFullscreen(fullscreenPlaylistIds[currentIdx - 1], fullscreenPlaylistIds, { timeSec: 0, playing: true })
+    }
   }
   const goNext = (): void => {
-    if (hasNext) openFullscreen(fullscreenPlaylistIds[currentIdx + 1], fullscreenPlaylistIds)
+    if (hasNext) {
+      openFullscreen(fullscreenPlaylistIds[currentIdx + 1], fullscreenPlaylistIds, { timeSec: 0, playing: true })
+    }
+  }
+
+  const handleClose = (): void => {
+    if (bundle && bundle.kind === 'video') {
+      const v = videoRef.current
+      const finalTime = v && Number.isFinite(v.currentTime) ? v.currentTime : latestPlaybackRef.current.timeSec
+      const finalPlaying = Boolean(v ? !v.paused && !v.ended : latestPlaybackRef.current.playing)
+      v?.pause()
+      closeFullscreen({
+        bundleId: bundle.id,
+        timeSec: finalTime,
+        playing: finalPlaying
+      })
+    } else {
+      closeFullscreen()
+    }
   }
 
   useEffect(() => {
-    if (!bundle) return
-    setUseMaster(settings?.fullscreenVideoSource === 'master')
-    setPlaying(false)
-    setTimeSec(0)
+    if (!bundle) {
+      pendingPlaybackRef.current = null
+      return
+    }
+    const isVid = bundle.kind === 'video'
+    const initialTime = isVid ? Math.max(0, fullscreenInitialPlayback?.timeSec ?? 0) : 0
+    const initialPlaying = isVid ? (fullscreenInitialPlayback ? fullscreenInitialPlayback.playing : true) : false
+    const preferredMaster = settings?.fullscreenVideoSource === 'master'
+
+    pendingPlaybackRef.current = isVid ? { timeSec: initialTime, playing: initialPlaying } : null
+    setUseMaster(preferredMaster)
+    setPlaying(initialPlaying)
+    setTimeSec(initialTime)
     setDuration(bundle.durationSec || 0)
     setMediaError(null)
     setZoom(1)
@@ -81,7 +120,29 @@ export const FullscreenPlayer: React.FC = () => {
     if (bundle.hasTrack) {
       void ensureTrackLoaded(bundle.id)
     }
-  }, [bundle?.id, settings?.fullscreenVideoSource])
+
+    // If metadata was already cached synchronously on the same <video> source, apply immediately
+    const sourceWillChange = preferredMaster !== useMaster
+    const v = videoRef.current
+    if (isVid && !sourceWillChange && v && v.readyState >= 1 && pendingPlaybackRef.current) {
+      const pending = pendingPlaybackRef.current
+      pendingPlaybackRef.current = null
+      const clamped =
+        Number.isFinite(v.duration) && v.duration > 0
+          ? Math.max(0, Math.min(pending.timeSec, Math.max(0, v.duration - 0.01)))
+          : Math.max(0, pending.timeSec)
+      v.currentTime = clamped
+      setTimeSec(clamped)
+      if (pending.playing) {
+        v.play()
+          .then(() => setPlaying(true))
+          .catch(() => setPlaying(false))
+      } else {
+        v.pause()
+        setPlaying(false)
+      }
+    }
+  }, [bundle?.id])
 
   // Keyboard shortcuts: Esc, Space, Left/Right, H (HUD), S (Star)
   useEffect(() => {
@@ -89,7 +150,7 @@ export const FullscreenPlayer: React.FC = () => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         e.preventDefault()
-        closeFullscreen()
+        handleClose()
       } else if (e.key === ' ' && bundle.kind === 'video') {
         e.preventDefault()
         const v = videoRef.current
@@ -120,6 +181,9 @@ export const FullscreenPlayer: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey)
   }, [fullscreenBundleId, bundle, currentIdx, fullscreenPlaylistIds, duration])
 
+  const track = useMemo(() => (bundle ? tracks[bundle.id] || [] : []), [bundle?.id, tracks])
+  const trackSpeeds = useMemo(() => computeTrackSpeeds(track), [track])
+
   if (!bundle) return null
 
   const isVideo = bundle.kind === 'video'
@@ -127,8 +191,8 @@ export const FullscreenPlayer: React.FC = () => {
   const activeVideoPath = useMaster ? bundle.masterPath : bundle.proxyPath || bundle.masterPath
   const srcUrl = mediaUrl(isVideo ? activeVideoPath : bundle.proxyPath || bundle.masterPath)
 
-  const track = tracks[bundle.id] || []
   const sampled = track.length > 0 ? sampleTrackAtTime(track, timeSec) : null
+  const liveSpeedMs = isVideo || bundle.kind === 'hyperlapse' ? sampleTrackSpeedAtTime(track, trackSpeeds, timeSec) : null
   const liveRelAlt = sampled ? sampled.pt.relAlt : bundle.relAlt
   const liveAbsAlt = sampled ? sampled.pt.absAlt : bundle.absAlt
   const liveIso = sampled?.pt.iso ?? bundle.iso
@@ -162,9 +226,28 @@ export const FullscreenPlayer: React.FC = () => {
     if (videoRef.current) videoRef.current.playbackRate = next
   }
 
+  const switchVideoSource = (nextMaster: boolean): void => {
+    if (useMaster === nextMaster) return
+    const v = videoRef.current
+    const curTime = v && Number.isFinite(v.currentTime) ? v.currentTime : timeSec
+    const curPlaying = Boolean(v ? !v.paused && !v.ended : playing)
+    pendingPlaybackRef.current = { timeSec: curTime, playing: curPlaying }
+    setMediaError(null)
+    setUseMaster(nextMaster)
+  }
+
   const handleLocateOnMap = (): void => {
-    closeFullscreen()
-    jumpBundleToMap(bundle)
+    if (isVideo) {
+      const v = videoRef.current
+      const finalTime = v && Number.isFinite(v.currentTime) ? v.currentTime : timeSec
+      const finalPlaying = Boolean(v ? !v.paused && !v.ended : playing)
+      v?.pause()
+      jumpBundleToMap(bundle, { timeSec: finalTime, playing: finalPlaying })
+      closeFullscreen()
+    } else {
+      closeFullscreen()
+      jumpBundleToMap(bundle)
+    }
   }
 
   return (
@@ -185,11 +268,7 @@ export const FullscreenPlayer: React.FC = () => {
           {canToggleMaster && (
             <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 font-mono text-[11px]">
               <button
-                onClick={() => {
-                  if (!useMaster) return
-                  setMediaError(null)
-                  setUseMaster(false)
-                }}
+                onClick={() => switchVideoSource(false)}
                 title={useMaster ? 'Switch to fast 720p .LRF proxy' : 'Active: Fast 720p .LRF proxy'}
                 className={`px-2.5 py-1 rounded-md transition ${
                   !useMaster
@@ -200,11 +279,7 @@ export const FullscreenPlayer: React.FC = () => {
                 LRF Proxy
               </button>
               <button
-                onClick={() => {
-                  if (useMaster) return
-                  setMediaError(null)
-                  setUseMaster(true)
-                }}
+                onClick={() => switchVideoSource(true)}
                 title={useMaster ? 'Active: Full-resolution .MP4 master' : 'Switch to full-resolution .MP4 master'}
                 className={`px-2.5 py-1 rounded-md transition ${
                   useMaster
@@ -285,7 +360,7 @@ export const FullscreenPlayer: React.FC = () => {
           </button>
 
           <button
-            onClick={closeFullscreen}
+            onClick={handleClose}
             className="h-8 w-8 rounded-md border border-slate-700 bg-slate-900/90 hover:border-rose-400 hover:text-rose-300 text-slate-200 flex items-center justify-center"
             title="Close (Esc)"
           >
@@ -330,7 +405,6 @@ export const FullscreenPlayer: React.FC = () => {
             key={srcUrl}
             ref={videoRef}
             src={srcUrl}
-            autoPlay
             muted={muted}
             playsInline
             onClick={() => void togglePlay()}
@@ -338,11 +412,28 @@ export const FullscreenPlayer: React.FC = () => {
               const v = e.target as HTMLVideoElement
               v.playbackRate = speed
               if (Number.isFinite(v.duration) && v.duration > 0) setDuration(v.duration)
+              const pending = pendingPlaybackRef.current
+              if (pending) {
+                pendingPlaybackRef.current = null
+                const clamped =
+                  Number.isFinite(v.duration) && v.duration > 0
+                    ? Math.max(0, Math.min(pending.timeSec, Math.max(0, v.duration - 0.01)))
+                    : Math.max(0, pending.timeSec)
+                v.currentTime = clamped
+                setTimeSec(clamped)
+                if (pending.playing) {
+                  v.play()
+                    .then(() => setPlaying(true))
+                    .catch(() => setPlaying(false))
+                } else {
+                  v.pause()
+                  setPlaying(false)
+                }
+              }
             }}
             onTimeUpdate={(e) => {
               const ct = (e.target as HTMLVideoElement).currentTime
               setTimeSec(ct)
-              setCurrentTimeSec(ct)
             }}
             onPlay={() => setPlaying(true)}
             onPause={() => setPlaying(false)}
@@ -379,10 +470,7 @@ export const FullscreenPlayer: React.FC = () => {
             <div className="text-sm text-rose-300">{mediaError}</div>
             {useMaster && canToggleMaster && (
               <button
-                onClick={() => {
-                  setMediaError(null)
-                  setUseMaster(false)
-                }}
+                onClick={() => switchVideoSource(false)}
                 className="px-3 py-1.5 rounded-lg bg-sky-500 text-slate-950 text-xs font-semibold"
               >
                 Switch to LRF Proxy
@@ -433,9 +521,16 @@ export const FullscreenPlayer: React.FC = () => {
               </strong>
               {liveAbsAlt != null && <span className="text-slate-400"> (ASL {liveAbsAlt.toFixed(0)}m)</span>}
             </span>
+            {liveSpeedMs != null && (
+              <span>
+                <span className="text-slate-400">SPD </span>
+                <strong className="text-amber-300">{liveSpeedMs.toFixed(1)} m/s</strong>
+                <span className="text-slate-400"> ({(liveSpeedMs * 3.6).toFixed(0)} km/h)</span>
+              </span>
+            )}
             <span>
               <span className="text-slate-400">CAM </span>
-              <strong className="text-amber-300">
+              <strong className="text-cyan-300">
                 {typeof liveCamYaw === 'number' ? `Yaw ${liveCamYaw > 0 ? '+' : ''}${liveCamYaw.toFixed(1)}°` : '—'}
                 {typeof liveCamPitch === 'number' ? ` · Pitch ${liveCamPitch.toFixed(1)}°` : ''}
               </strong>
@@ -473,7 +568,6 @@ export const FullscreenPlayer: React.FC = () => {
             onChange={(e) => {
               const sec = Number(e.target.value)
               setTimeSec(sec)
-              setCurrentTimeSec(sec)
               if (videoRef.current) videoRef.current.currentTime = sec
             }}
             className="flex-1 accent-sky-400 cursor-pointer"

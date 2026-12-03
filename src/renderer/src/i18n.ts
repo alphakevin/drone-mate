@@ -29,7 +29,7 @@ const dict = {
     revealExplorer: 'Reveal in Explorer',
     exportGpx: 'Export GPX',
     allPois: 'All POIs',
-    flightRoutes: 'Flight Routes & Pins',
+    flightRoutes: 'Flight Routes',
     allDevices: 'All Devices (Universal)',
     openInBrowse: 'Open in Browse',
     satellite: 'Satellite',

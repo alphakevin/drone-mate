@@ -55,6 +55,20 @@ export function isPlaybackActive(expectedBundleId: string | null): boolean {
   return Boolean(expectedBundleId && state.bundleId === expectedBundleId && state.playing)
 }
 
+export function getPlaybackClockSnapshot(
+  expectedBundleId: string | null
+): { timeSec: number; playing: boolean; playbackRate: number } | null {
+  if (!expectedBundleId || state.bundleId !== expectedBundleId) return null
+  const timeSec = state.playing
+    ? state.timeSec + Math.max(0, Math.min(0.4, (performance.now() - state.perfMs) / 1000)) * state.playbackRate
+    : state.timeSec
+  return {
+    timeSec,
+    playing: state.playing,
+    playbackRate: state.playbackRate
+  }
+}
+
 export function subscribePlaybackClock(fn: Listener): () => void {
   listeners.add(fn)
   return () => listeners.delete(fn)

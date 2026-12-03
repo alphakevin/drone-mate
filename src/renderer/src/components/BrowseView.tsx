@@ -23,7 +23,7 @@ import {
 } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
 import { revealInOsLabel, t } from '../i18n'
-import { formatBytes, formatDuration, formatVirtualTagDisplay, thumbUrl } from '../utils/format'
+import { dedupeBundlesByAsset, formatBytes, formatDuration, formatVirtualTagDisplay, thumbUrl } from '../utils/format'
 import { SelectMenu } from './SelectMenu'
 import type { FolderTreeNode, MediaBundle } from '@shared/types'
 
@@ -57,12 +57,11 @@ export const BrowseView: React.FC = () => {
     selectedBrowseBundleId,
     setSelectedBrowseBundleId,
     searchQuery,
+    openMapFromBrowse,
     jumpBundleToMap,
     openFullscreen,
     openEditTagModal,
     toggleStar,
-    setMainView,
-    selectPoi,
     updateSettings,
     handleMissingSource,
     showToast
@@ -167,13 +166,31 @@ export const BrowseView: React.FC = () => {
   // Bundles inside the selected folder branch
   const folderBundles = useMemo(() => {
     if (!selectedNode) return bundles
-    if (selectedNode.kind === 'universal-root') return bundles
+    if (selectedNode.kind === 'universal-root') {
+      return dedupeBundlesByAsset(
+        bundles.filter(
+          (b) =>
+            b.kind !== 'panorama' &&
+            b.kind !== 'hyperlapse' &&
+            !/^(panorama|hyperlapse)$/i.test(b.folderName.trim())
+        )
+      )
+    }
     if (selectedNode.kind === 'universal-trip') {
       const targetPoiKey = selectedNode.path
-      return bundles.filter((b) => {
-        const poiId = b.poiKey || `${b.dateKey}_${b.folderName}`
-        return poiId === targetPoiKey
-      })
+      return dedupeBundlesByAsset(
+        bundles.filter((b) => {
+          if (
+            b.kind === 'panorama' ||
+            b.kind === 'hyperlapse' ||
+            /^(panorama|hyperlapse)$/i.test(b.folderName.trim())
+          ) {
+            return false
+          }
+          const poiId = b.poiKey || `${b.dateKey}_${b.folderName}`
+          return poiId === targetPoiKey
+        })
+      )
     }
     if (selectedNode.kind === 'root') {
       return bundles.filter((b) => b.rootId === selectedNode.rootId)
@@ -363,15 +380,7 @@ export const BrowseView: React.FC = () => {
   }
 
   const handleOpenFolderOnMap = (): void => {
-    const firstWithGps = rows.find((r) => typeof r.bundle.lat === 'number')?.bundle
-    if (firstWithGps) {
-      jumpBundleToMap(firstWithGps)
-    } else {
-      setMainView('map')
-      if (selectedNode) {
-        selectPoi(selectedNode.kind === 'universal-trip' ? selectedNode.path : selectedNode.name, false)
-      }
-    }
+    openMapFromBrowse(selectedTreeId)
   }
 
   return (
@@ -881,17 +890,7 @@ export const BrowseView: React.FC = () => {
                 onClick={() => {
                   const targetNode = contextMenu.node
                   setContextMenu(null)
-                  const matching = bundles.find((b) => {
-                    if (targetNode.kind === 'universal-trip') {
-                      return (b.poiKey || `${b.dateKey}_${b.folderName}`) === targetNode.path && b.lat != null
-                    }
-                    if (targetNode.kind === 'root') return b.rootId === targetNode.rootId && b.lat != null
-                    const prefix = targetNode.path.toLowerCase()
-                    const fp = b.folderPath.toLowerCase()
-                    return (fp === prefix || fp.startsWith(prefix + '\\') || fp.startsWith(prefix + '/')) && b.lat != null
-                  })
-                  if (matching) jumpBundleToMap(matching)
-                  else setMainView('map')
+                  openMapFromBrowse(targetNode.id)
                 }}
                 className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center gap-2 transition"
               >

@@ -13,10 +13,24 @@ interface Props {
 }
 
 export const VideoHudPlayer: React.FC<Props> = ({ bundle, track, playlistIds }) => {
-  const { settings, currentTimeSec, setCurrentTimeSec, toggleStar, openFullscreen, handleMissingSource, showToast } =
-    useAppStore()
+  const {
+    settings,
+    currentTimeSec,
+    setCurrentTimeSec,
+    fullscreenBundleId,
+    embeddedPlaybackResume,
+    toggleStar,
+    openFullscreen,
+    handleMissingSource,
+    showToast
+  } = useAppStore()
   const lang = settings?.language || 'en'
+  const isFullscreenOpen = Boolean(fullscreenBundleId)
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const playAttemptSeqRef = useRef(0)
+  const lastClickInfoRef = useRef<{ ts: number; wasPlaying: boolean } | null>(null)
+  const lastAppliedResumeSeqRef = useRef(0)
+  const pendingResumeRef = useRef<{ bundleId: string; timeSec: number; playing: boolean } | null>(null)
   const [playing, setPlaying] = useState(false)
   const [duration, setDuration] = useState(bundle?.durationSec || 0)
   const [mediaError, setMediaError] = useState<string | null>(null)
@@ -25,8 +39,90 @@ export const VideoHudPlayer: React.FC<Props> = ({ bundle, track, playlistIds }) 
   const videoSrc = isVideo && bundle ? mediaUrl(bundle.proxyPath || bundle.masterPath) : ''
   const photoSrc = !isVideo && bundle ? mediaUrl(bundle.proxyPath || bundle.masterPath) : ''
 
+  const applyResumeToVideo = (
+    v: HTMLVideoElement,
+    targetBundleId: string,
+    timeSec: number,
+    shouldPlay: boolean
+  ): void => {
+    const clamped =
+      Number.isFinite(v.duration) && v.duration > 0
+        ? Math.max(0, Math.min(timeSec, Math.max(0, v.duration - 0.01)))
+        : Math.max(0, timeSec)
+    v.currentTime = clamped
+    updatePlaybackClock({
+      bundleId: targetBundleId,
+      timeSec: clamped,
+      playing: shouldPlay,
+      playbackRate: v.playbackRate
+    })
+    if (shouldPlay) {
+      const seq = ++playAttemptSeqRef.current
+      v.play()
+        .then(() => {
+          if (playAttemptSeqRef.current !== seq || useAppStore.getState().fullscreenBundleId) {
+            v.pause()
+            return
+          }
+          setPlaying(true)
+        })
+        .catch(() => {
+          setPlaying(false)
+          updatePlaybackClock({
+            bundleId: targetBundleId,
+            timeSec: clamped,
+            playing: false,
+            playbackRate: v.playbackRate
+          })
+        })
+    } else {
+      if (!v.paused) v.pause()
+      setPlaying(false)
+    }
+  }
+
+  // Pause embedded player & halt map clock sync immediately whenever fullscreen opens
+  useEffect(() => {
+    if (!isFullscreenOpen) return
+    playAttemptSeqRef.current += 1
+    const v = videoRef.current
+    if (v && !v.paused) {
+      v.pause()
+    }
+    setPlaying(false)
+    if (bundle) {
+      updatePlaybackClock({
+        bundleId: bundle.id,
+        timeSec: v && Number.isFinite(v.currentTime) ? v.currentTime : currentTimeSec,
+        playing: false,
+        playbackRate: v ? v.playbackRate : 1
+      })
+    }
+  }, [isFullscreenOpen])
+
+  // Resume playback position & play/pause state returned when exiting fullscreen
+  useEffect(() => {
+    if (isFullscreenOpen || !bundle || !isVideo || !embeddedPlaybackResume) return
+    if (embeddedPlaybackResume.bundleId !== bundle.id) return
+    if (lastAppliedResumeSeqRef.current === embeddedPlaybackResume.seq) return
+    lastAppliedResumeSeqRef.current = embeddedPlaybackResume.seq
+
+    const v = videoRef.current
+    if (v && v.readyState >= 1) {
+      pendingResumeRef.current = null
+      applyResumeToVideo(v, bundle.id, embeddedPlaybackResume.timeSec, embeddedPlaybackResume.playing)
+    } else {
+      pendingResumeRef.current = {
+        bundleId: bundle.id,
+        timeSec: embeddedPlaybackResume.timeSec,
+        playing: embeddedPlaybackResume.playing
+      }
+    }
+  }, [isFullscreenOpen, bundle?.id, isVideo, embeddedPlaybackResume])
+
   // Sync external seeks (e.g., clicking flight line on Google Maps or Altitude Sparkline) into <video>
   useEffect(() => {
+    if (isFullscreenOpen) return
     const v = videoRef.current
     if (bundle) {
       updatePlaybackClock({
@@ -40,15 +136,15 @@ export const VideoHudPlayer: React.FC<Props> = ({ bundle, track, playlistIds }) 
     if (Math.abs(v.currentTime - currentTimeSec) > 0.35) {
       v.currentTime = currentTimeSec
     }
-  }, [currentTimeSec, isVideo, bundle?.id])
+  }, [currentTimeSec, isVideo, bundle?.id, isFullscreenOpen])
 
   // Drive smooth 60fps clock updates directly from HTMLVideoElement.currentTime while playing
   useEffect(() => {
-    if (!playing || !isVideo || !bundle) return
+    if (!playing || !isVideo || !bundle || isFullscreenOpen) return
     let rafId = 0
     const pump = (): void => {
       const v = videoRef.current
-      if (v && !v.paused) {
+      if (v && !v.paused && !useAppStore.getState().fullscreenBundleId) {
         updatePlaybackClock({
           bundleId: bundle.id,
           timeSec: v.currentTime,
@@ -60,14 +156,22 @@ export const VideoHudPlayer: React.FC<Props> = ({ bundle, track, playlistIds }) 
     }
     rafId = requestAnimationFrame(pump)
     return () => cancelAnimationFrame(rafId)
-  }, [playing, isVideo, bundle?.id])
+  }, [playing, isVideo, bundle?.id, isFullscreenOpen])
 
   useEffect(() => {
+    playAttemptSeqRef.current += 1
+    lastClickInfoRef.current = null
     setPlaying(false)
     setMediaError(null)
     setDuration(bundle?.durationSec || 0)
     if (bundle) {
-      updatePlaybackClock({ bundleId: bundle.id, timeSec: 0, playing: false, playbackRate: 1 })
+      const resume = useAppStore.getState().embeddedPlaybackResume
+      const hasMatchingPendingResume = Boolean(
+        resume && resume.bundleId === bundle.id && resume.seq !== lastAppliedResumeSeqRef.current
+      )
+      if (!hasMatchingPendingResume && !useAppStore.getState().fullscreenBundleId) {
+        updatePlaybackClock({ bundleId: bundle.id, timeSec: 0, playing: false, playbackRate: 1 })
+      }
     }
   }, [bundle?.id])
 
@@ -88,16 +192,27 @@ export const VideoHudPlayer: React.FC<Props> = ({ bundle, track, playlistIds }) 
   const liveCamYaw = isVideo ? sampled?.cameraYawDeg : bundle.gimbalYaw
   const liveCamPitch = isVideo ? sampled?.cameraPitchDeg : bundle.gimbalPitch
 
-  const togglePlay = async (): Promise<void> => {
+  const togglePlay = async (fromVideoClick = false): Promise<void> => {
     const v = videoRef.current
-    if (!v || !bundle) return
+    if (!v || !bundle || useAppStore.getState().fullscreenBundleId) return
+    const now = performance.now()
+    if (fromVideoClick && (!lastClickInfoRef.current || now - lastClickInfoRef.current.ts > 450)) {
+      lastClickInfoRef.current = { ts: now, wasPlaying: !v.paused && !v.ended }
+    }
+    const seq = ++playAttemptSeqRef.current
     if (v.paused) {
       // Always stat file first before entering playing mode
       const activePath = bundle.proxyPath || bundle.masterPath
       const wasMissing = await handleMissingSource(bundle, activePath)
-      if (wasMissing) return
+      if (wasMissing || playAttemptSeqRef.current !== seq || useAppStore.getState().fullscreenBundleId) return
       v.play()
-        .then(() => setPlaying(true))
+        .then(() => {
+          if (playAttemptSeqRef.current !== seq || useAppStore.getState().fullscreenBundleId) {
+            v.pause()
+            return
+          }
+          setPlaying(true)
+        })
         .catch((err) => setMediaError(String(err)))
     } else {
       v.pause()
@@ -110,17 +225,38 @@ export const VideoHudPlayer: React.FC<Props> = ({ bundle, track, playlistIds }) 
     if (saved) showToast(`Exported GPX: ${saved}`)
   }
 
-  const handleOpenFullscreen = (): void => {
-    videoRef.current?.pause()
+  const handleOpenFullscreen = (fromDoubleClick = false): void => {
+    playAttemptSeqRef.current += 1
+    const v = videoRef.current
+    const now = performance.now()
+    const wasPlaying = isVideo
+      ? fromDoubleClick && lastClickInfoRef.current && now - lastClickInfoRef.current.ts <= 450
+        ? lastClickInfoRef.current.wasPlaying
+        : Boolean(v && !v.paused && !v.ended)
+      : false
+    lastClickInfoRef.current = null
+
+    const exactTime = isVideo ? (v && Number.isFinite(v.currentTime) ? v.currentTime : currentTimeSec) : 0
+    if (v && !v.paused) {
+      v.pause()
+    }
     setPlaying(false)
-    openFullscreen(bundle.id, playlistIds)
+    if (isVideo) {
+      updatePlaybackClock({
+        bundleId: bundle.id,
+        timeSec: exactTime,
+        playing: false,
+        playbackRate: v ? v.playbackRate : 1
+      })
+    }
+    openFullscreen(bundle.id, playlistIds, isVideo ? { timeSec: exactTime, playing: wasPlaying } : undefined)
   }
 
   return (
     <div className="space-y-2">
       <div
         className="relative aspect-video rounded-lg overflow-hidden border border-slate-800 bg-black flex items-center justify-center group"
-        onDoubleClick={handleOpenFullscreen}
+        onDoubleClick={() => handleOpenFullscreen(true)}
       >
         {isVideo ? (
           <video
@@ -129,15 +265,20 @@ export const VideoHudPlayer: React.FC<Props> = ({ bundle, track, playlistIds }) 
             src={videoSrc}
             preload="metadata"
             className="w-full h-full object-contain cursor-pointer"
-            onClick={() => void togglePlay()}
+            onClick={() => void togglePlay(true)}
             onLoadedMetadata={(e) => {
               const v = e.target as HTMLVideoElement
               if (Number.isFinite(v.duration) && v.duration > 0) setDuration(v.duration)
-              if (currentTimeSec > 0 && currentTimeSec < v.duration) {
+              const pending = pendingResumeRef.current
+              if (pending && pending.bundleId === bundle.id && !useAppStore.getState().fullscreenBundleId) {
+                pendingResumeRef.current = null
+                applyResumeToVideo(v, bundle.id, pending.timeSec, pending.playing)
+              } else if (currentTimeSec > 0 && currentTimeSec < v.duration) {
                 v.currentTime = currentTimeSec
               }
             }}
             onTimeUpdate={(e) => {
+              if (useAppStore.getState().fullscreenBundleId) return
               const v = e.target as HTMLVideoElement
               setCurrentTimeSec(v.currentTime)
               updatePlaybackClock({
@@ -149,6 +290,11 @@ export const VideoHudPlayer: React.FC<Props> = ({ bundle, track, playlistIds }) 
             }}
             onPlay={(e) => {
               const v = e.target as HTMLVideoElement
+              if (useAppStore.getState().fullscreenBundleId) {
+                v.pause()
+                setPlaying(false)
+                return
+              }
               setPlaying(true)
               updatePlaybackClock({
                 bundleId: bundle.id,
@@ -228,7 +374,7 @@ export const VideoHudPlayer: React.FC<Props> = ({ bundle, track, playlistIds }) 
           <button
             onClick={(e) => {
               e.stopPropagation()
-              handleOpenFullscreen()
+              handleOpenFullscreen(false)
             }}
             title="Full-screen player (or double-click)"
             className="hud-glass border border-slate-700/80 hover:border-sky-400 p-1 rounded text-slate-200 hover:text-sky-300 transition"

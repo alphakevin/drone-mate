@@ -10,6 +10,7 @@ import type { CoordSystem, MediaBundle, PoiCluster, TelemetryPoint } from '@shar
 interface MapOverlayProps {
   visibleBundles: MediaBundle[]
   activeBundle: MediaBundle | null
+  initialZoom: number
   onHoverBubble: (info: HoveredBubbleInfo | null) => void
 }
 
@@ -165,8 +166,29 @@ function clusterPoisForZoom(
 }
 
 /**
+ * Computes a clean regional zoom level to focus a single POI spot (base zoom 12),
+ * stepping up only if needed so it separates cleanly from neighboring POIs
+ * and is never hidden inside a merged cluster bubble.
+ */
+function computeSinglePoiFocusZoom(
+  pois: PoiCluster[],
+  targetPoi: PoiCluster,
+  coordSystem: CoordSystem,
+  mergeRadiusPx = 66
+): number {
+  let zoom = 12
+  while (zoom < 16) {
+    const bubbles = clusterPoisForZoom(pois, zoom, coordSystem, targetPoi.id, mergeRadiusPx)
+    const host = bubbles.find((b) => b.members.some((m) => m.id === targetPoi.id))
+    if (!host || host.members.length === 1) break
+    zoom++
+  }
+  return zoom
+}
+
+/**
  * Generates a crisp SVG circular bubble icon:
- * - Single POI: clean compact glowing dot (uncluttered, highlights cyan when active)
+ * - Single POI: clean compact glowing dot (uncluttered, highlights cyan with double ring when active)
  * - Merged POIs (2+): larger concentric bubble scaled proportionally to merged POI count,
  *   showing the exact count of merged POIs centered inside (explodes on zoom-in!)
  */
@@ -174,15 +196,23 @@ function buildBubbleSvgIcon(bubble: ScreenBubble): { url: string; size: number }
   const isMerged = bubble.members.length > 1
 
   if (!isMerged) {
-    const coreR = bubble.hasActivePoi ? 10 : 8
-    const haloR = bubble.hasActivePoi ? 16 : 12
+    const coreR = bubble.hasActivePoi ? 11 : 8
+    const haloR = bubble.hasActivePoi ? 19 : 12
     const size = haloR * 2 + 4
     const cx = size / 2
     const fill = bubble.hasActivePoi ? '#38bdf8' : '#0ea5e9'
-    const svg = `
+    const svg = bubble.hasActivePoi
+      ? `
       <svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
-        <circle cx="${cx}" cy="${cx}" r="${haloR}" fill="${fill}" fill-opacity="${bubble.hasActivePoi ? '0.32' : '0.20'}"/>
-        <circle cx="${cx}" cy="${cx}" r="${coreR}" fill="${fill}" fill-opacity="0.96" stroke="#ffffff" stroke-width="${bubble.hasActivePoi ? 2.6 : 2}"/>
+        <circle cx="${cx}" cy="${cx}" r="${haloR}" fill="${fill}" fill-opacity="0.24" stroke="${fill}" stroke-opacity="0.78" stroke-width="1.5"/>
+        <circle cx="${cx}" cy="${cx}" r="${coreR}" fill="${fill}" fill-opacity="0.98" stroke="#ffffff" stroke-width="2.8"/>
+        <circle cx="${cx}" cy="${cx}" r="3.2" fill="#ffffff" fill-opacity="0.95"/>
+      </svg>
+    `.trim()
+      : `
+      <svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
+        <circle cx="${cx}" cy="${cx}" r="${haloR}" fill="${fill}" fill-opacity="0.20"/>
+        <circle cx="${cx}" cy="${cx}" r="${coreR}" fill="${fill}" fill-opacity="0.96" stroke="#ffffff" stroke-width="2"/>
         <circle cx="${cx}" cy="${cx}" r="2.6" fill="#ffffff" fill-opacity="0.9"/>
       </svg>
     `.trim()
@@ -232,33 +262,40 @@ function buildBubbleSvgIcon(bubble: ScreenBubble): { url: string; size: number }
  * 4. Photo markers with exact EXIF/XMP GimbalYawDegree FOV cones
  * 5. Real-time synchronized Camera Perspective Cone & Marker (strictly using DJI `djmd` camera angle)
  */
-const MapOverlays: React.FC<MapOverlayProps> = ({ visibleBundles, activeBundle, onHoverBubble }) => {
+const MapOverlays: React.FC<MapOverlayProps> = ({ visibleBundles, activeBundle, initialZoom, onHoverBubble }) => {
   const map = useMap()
   const mapsLib = useMapsLibrary('maps')
 
   const {
     settings,
+    mainView,
+    mapDimension,
     pois,
     tracks,
     mapScope,
     activePoiId,
     colorByAlt,
     currentTimeSec,
+    fullscreenBundleId,
     savedPoisCamera,
+    mapFocusRequest,
     setSavedMapCamera,
     selectPoi,
     selectMapBundle,
     setCurrentTimeSec
   } = useAppStore()
 
+  const isFullscreenOpen = Boolean(fullscreenBundleId)
+
   const coordSystem = settings?.coordSystem || 'wgs84'
 
-  const [zoomLevel, setZoomLevel] = useState<number>(savedPoisCamera?.zoom ?? 5)
+  const [zoomLevel, setZoomLevel] = useState<number>(initialZoom)
   const staticOverlaysRef = useRef<Array<{ setMap: (m: null) => void }>>([])
   const droneMarkerRef = useRef<google.maps.Marker | null>(null)
   const droneConeRef = useRef<google.maps.Polygon | null>(null)
   const projectionOverlayRef = useRef<google.maps.OverlayView | null>(null)
   const lastFitKeyRef = useRef<string>('')
+  const lastHandledFocusSeqRef = useRef<number>(0)
   const prevScopeRef = useRef<'pois' | 'routes'>(mapScope)
 
   // Keep a lightweight OverlayView attached solely for accurate LatLng -> container pixel conversion (for hover card)
@@ -279,11 +316,12 @@ const MapOverlays: React.FC<MapOverlayProps> = ({ visibleBundles, activeBundle, 
       }
     })
     const idleListener = map.addListener('idle', () => {
+      const st = useAppStore.getState()
+      if (st.mainView !== 'map') return
       const c = map.getCenter()
       const z = map.getZoom()
       if (c && typeof z === 'number') {
-        const currentScope = useAppStore.getState().mapScope
-        setSavedMapCamera({ center: { lat: c.lat(), lng: c.lng() }, zoom: z }, currentScope)
+        setSavedMapCamera({ center: { lat: c.lat(), lng: c.lng() }, zoom: z }, st.mapScope)
       }
     })
     const dragListener = map.addListener('dragstart', () => onHoverBubble(null))
@@ -305,6 +343,85 @@ const MapOverlays: React.FC<MapOverlayProps> = ({ visibleBundles, activeBundle, 
     staticOverlaysRef.current = []
   }
 
+  // Focus & zoom cleanly onto the POI(s) corresponding to the folder/Virtual Tag or selected POI
+  useEffect(() => {
+    if (
+      !map ||
+      !mapsLib ||
+      typeof google === 'undefined' ||
+      mainView !== 'map' ||
+      mapDimension !== '2d' ||
+      mapScope !== 'pois' ||
+      !mapFocusRequest
+    ) {
+      return
+    }
+    if (lastHandledFocusSeqRef.current === mapFocusRequest.seq) return
+
+    const targetIdSet = new Set(mapFocusRequest.poiIds)
+    const targetPois = pois.filter((p) => targetIdSet.has(p.id))
+    const primaryPoi =
+      targetPois.find((p) => p.id === mapFocusRequest.primaryPoiId) ||
+      pois.find((p) => p.id === mapFocusRequest.primaryPoiId) ||
+      targetPois[0] ||
+      null
+
+    if (!primaryPoi) return
+
+    let cancelled = false
+    const rafId = requestAnimationFrame(() => {
+      if (cancelled) return
+      lastHandledFocusSeqRef.current = mapFocusRequest.seq
+      lastFitKeyRef.current = `pois_${pois.length}_${coordSystem}`
+
+      // Ensure Google Maps recalculates container dimensions after transitioning from hidden -> visible
+      google.maps.event.trigger(map, 'resize')
+
+      if (targetPois.length <= 1) {
+        const pos = projectCoord(primaryPoi.lat, primaryPoi.lng, coordSystem)
+        const targetZoom = computeSinglePoiFocusZoom(pois, primaryPoi, coordSystem, 66)
+        map.setCenter(pos)
+        map.setZoom(targetZoom)
+        setZoomLevel(targetZoom)
+        setSavedMapCamera({ center: pos, zoom: targetZoom }, 'pois')
+      } else {
+        const targetBounds = new google.maps.LatLngBounds()
+        targetPois.forEach((p) => targetBounds.extend(projectCoord(p.lat, p.lng, coordSystem)))
+        const ne = targetBounds.getNorthEast()
+        const sw = targetBounds.getSouthWest()
+        const span = Math.abs(ne.lat() - sw.lat()) + Math.abs(ne.lng() - sw.lng())
+
+        if (span < 0.002) {
+          const pos = projectCoord(primaryPoi.lat, primaryPoi.lng, coordSystem)
+          const targetZoom = computeSinglePoiFocusZoom(pois, primaryPoi, coordSystem, 66)
+          map.setCenter(pos)
+          map.setZoom(targetZoom)
+          setZoomLevel(targetZoom)
+          setSavedMapCamera({ center: pos, zoom: targetZoom }, 'pois')
+        } else {
+          map.fitBounds(targetBounds, 80)
+          google.maps.event.addListenerOnce(map, 'idle', () => {
+            if (cancelled) return
+            const z = map.getZoom()
+            if (typeof z === 'number') {
+              if (z > 13) {
+                map.setZoom(13)
+                setZoomLevel(13)
+              } else {
+                setZoomLevel(z)
+              }
+            }
+          })
+        }
+      }
+    })
+
+    return () => {
+      cancelled = true
+      cancelAnimationFrame(rafId)
+    }
+  }, [map, mapsLib, mainView, mapDimension, mapScope, mapFocusRequest, pois, coordSystem])
+
   // Render zoom-aware POI bubbles OR Flight Routes + Photo Pins
   useEffect(() => {
     if (!map || !mapsLib || typeof google === 'undefined') return
@@ -321,15 +438,19 @@ const MapOverlays: React.FC<MapOverlayProps> = ({ visibleBundles, activeBundle, 
       const switchedBackToPois = prevScopeRef.current !== 'pois'
       prevScopeRef.current = 'pois'
 
+      const hasPendingFocus = Boolean(mapFocusRequest && lastHandledFocusSeqRef.current !== mapFocusRequest.seq)
+
       // Restore previous All-POIs camera when returning from Flight Routes, or fit all POIs on first open
       const fitKey = `pois_${pois.length}_${coordSystem}`
-      if (switchedBackToPois && savedPoisCamera) {
-        map.setCenter(savedPoisCamera.center)
-        map.setZoom(savedPoisCamera.zoom)
-      } else if (pois.length > 0 && lastFitKeyRef.current !== fitKey && !savedPoisCamera) {
-        pois.forEach((p) => bounds.extend(projectCoord(p.lat, p.lng, coordSystem)))
-        map.fitBounds(bounds, 70)
-        lastFitKeyRef.current = fitKey
+      if (!hasPendingFocus) {
+        if (switchedBackToPois && savedPoisCamera) {
+          map.setCenter(savedPoisCamera.center)
+          map.setZoom(savedPoisCamera.zoom)
+        } else if (pois.length > 0 && lastFitKeyRef.current !== fitKey && !savedPoisCamera) {
+          pois.forEach((p) => bounds.extend(projectCoord(p.lat, p.lng, coordSystem)))
+          map.fitBounds(bounds, 70)
+          lastFitKeyRef.current = fitKey
+        }
       }
 
       // Compute zoom-aware merged bubbles!
@@ -398,13 +519,16 @@ const MapOverlays: React.FC<MapOverlayProps> = ({ visibleBundles, activeBundle, 
     }
 
     // FLIGHT ROUTES & DIRECTIONAL PHOTO PINS MODE
+    const switchedToRoutes = prevScopeRef.current !== 'routes'
     prevScopeRef.current = 'routes'
+    let loadedTrackCount = 0
     visibleBundles.forEach((bundle, idx) => {
       const isActive = activeBundle?.id === bundle.id
       const clipColor = CLIP_PALETTE[idx % CLIP_PALETTE.length]
       const track: TelemetryPoint[] | undefined = tracks[bundle.id]
 
       if ((bundle.kind === 'video' || bundle.kind === 'hyperlapse') && track && track.length > 1) {
+        loadedTrackCount++
         const projected = track.map((pt) => ({
           pt,
           pos: projectCoord(pt.lat, pt.lng, coordSystem)
@@ -523,10 +647,25 @@ const MapOverlays: React.FC<MapOverlayProps> = ({ visibleBundles, activeBundle, 
       }
     })
 
-    const fitKey = `routes_${activePoiId}_${visibleBundles.length}_${coordSystem}`
-    if (hasBounds && lastFitKeyRef.current !== fitKey) {
-      map.fitBounds(bounds, 70)
+    const fitKey = `routes_${activePoiId}_${visibleBundles.length}_${loadedTrackCount}_${coordSystem}`
+    if (hasBounds && (switchedToRoutes || lastFitKeyRef.current !== fitKey)) {
       lastFitKeyRef.current = fitKey
+      google.maps.event.trigger(map, 'resize')
+      const ne = bounds.getNorthEast()
+      const sw = bounds.getSouthWest()
+      const span = Math.abs(ne.lat() - sw.lat()) + Math.abs(ne.lng() - sw.lng())
+      if (span < 0.0004) {
+        map.setCenter(bounds.getCenter())
+        map.setZoom(16)
+      } else {
+        map.fitBounds(bounds, 70)
+        google.maps.event.addListenerOnce(map, 'idle', () => {
+          const z = map.getZoom()
+          if (typeof z === 'number' && z > 17) {
+            map.setZoom(17)
+          }
+        })
+      }
     }
 
     return () => clearStatic()
@@ -546,6 +685,7 @@ const MapOverlays: React.FC<MapOverlayProps> = ({ visibleBundles, activeBundle, 
 
   // Real-time drone position & CAMERA PERSPECTIVE CONE strictly pointed to DJI gimbal camera angle
   useEffect(() => {
+    if (isFullscreenOpen) return
     if (!map || !mapsLib || typeof google === 'undefined' || mapScope !== 'routes') {
       droneMarkerRef.current?.setMap(null)
       droneConeRef.current?.setMap(null)
@@ -622,7 +762,7 @@ const MapOverlays: React.FC<MapOverlayProps> = ({ visibleBundles, activeBundle, 
       })
       droneConeRef.current?.setMap(null)
     }
-  }, [map, mapsLib, mapScope, activeBundle, tracks, currentTimeSec, coordSystem])
+  }, [map, mapsLib, mapScope, activeBundle, tracks, currentTimeSec, coordSystem, isFullscreenOpen])
 
   useEffect(() => {
     return () => {
@@ -716,17 +856,31 @@ export const GoogleFlightMap: React.FC<{
   visibleBundles: MediaBundle[]
   activeBundle: MediaBundle | null
 }> = ({ visibleBundles, activeBundle }) => {
-  const { googleMapsKey, settings, mapLayer, mapDimension, pois, savedMapCamera, setSettingsOpen } = useAppStore()
+  const { googleMapsKey, settings, mapLayer, mapDimension, pois, savedMapCamera, mapFocusRequest, setSettingsOpen } =
+    useAppStore()
   const lang = settings?.language || 'en'
+  const coordSystem = settings?.coordSystem || 'wgs84'
   const [hoveredBubble, setHoveredBubble] = useState<HoveredBubbleInfo | null>(null)
 
-  const defaultCenter = useMemo(() => {
-    if (savedMapCamera) return savedMapCamera.center
-    if (pois.length > 0) return { lat: pois[0].lat, lng: pois[0].lng }
-    return { lat: 36.1446, lng: 110.4446 }
-  }, [pois, savedMapCamera])
+  const initialCamera = useMemo(() => {
+    if (mapFocusRequest) {
+      const target = pois.find((p) => p.id === mapFocusRequest.primaryPoiId)
+      if (target) {
+        const pos = projectCoord(target.lat, target.lng, coordSystem)
+        const zoom =
+          mapFocusRequest.poiIds.length <= 1
+            ? computeSinglePoiFocusZoom(pois, target, coordSystem, 66)
+            : savedMapCamera?.zoom ?? 6
+        return { center: pos, zoom }
+      }
+    }
+    if (savedMapCamera) return savedMapCamera
+    if (pois.length > 0) return { center: projectCoord(pois[0].lat, pois[0].lng, coordSystem), zoom: 5 }
+    return { center: { lat: 36.1446, lng: 110.4446 }, zoom: 5 }
+  }, [pois, savedMapCamera, mapFocusRequest, coordSystem])
 
-  const defaultZoom = savedMapCamera?.zoom ?? 5
+  const defaultCenter = initialCamera.center
+  const defaultZoom = initialCamera.zoom
 
   if (!googleMapsKey) {
     return (
@@ -766,6 +920,7 @@ export const GoogleFlightMap: React.FC<{
             <MapOverlays
               visibleBundles={visibleBundles}
               activeBundle={activeBundle}
+              initialZoom={defaultZoom}
               onHoverBubble={setHoveredBubble}
             />
           </GoogleMap>

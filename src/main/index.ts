@@ -278,6 +278,14 @@ function registerIpc(): void {
     return settingsService.getSettings()
   })
 
+  ipcMain.handle('settings:renameRoot', (_e, rootId: string, newLabel: string) => {
+    const settings = settingsService.renameLibraryRoot(rootId, newLabel)
+    return {
+      settings,
+      tree: catalogService.getFolderTree(settings.libraryRoots)
+    }
+  })
+
   // Catalog & Scanning
   ipcMain.handle('catalog:getAll', () => {
     const settings = settingsService.getSettings()

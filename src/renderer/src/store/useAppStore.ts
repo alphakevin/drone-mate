@@ -72,6 +72,7 @@ interface AppState {
   // Main Navigation & Modals
   mainView: MainView
   searchQuery: string
+  ingestModalOpen: boolean
   ingestDrivePath: string | null
   settingsOpen: boolean
   editingTagPoiKey: string | null
@@ -145,6 +146,8 @@ interface AppState {
   requestMapFit: () => void
 
   setIngestDrivePath: (p: string | null) => void
+  openIngestModal: (drivePath?: string | null) => void
+  closeIngestModal: () => void
   setSettingsOpen: (open: boolean) => void
   openEditTagModal: (poiKey: string) => void
   closeEditTagModal: () => void
@@ -154,6 +157,7 @@ interface AppState {
   setConnectedDrives: (drives: DetectedDrive[]) => void
   setScanProgress: (ev: ScanProgressEvent | null) => void
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>
+  renameLibraryRoot: (rootId: string, newLabel: string) => Promise<void>
   saveGoogleMapsKey: (key: string) => Promise<void>
   saveArcGisKey: (key: string) => Promise<void>
   showToast: (msg: string, variant?: 'info' | 'warning') => void
@@ -184,6 +188,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   mainView: 'browse',
   searchQuery: '',
+  ingestModalOpen: false,
   ingestDrivePath: null,
   settingsOpen: false,
   editingTagPoiKey: null,
@@ -610,7 +615,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     })),
   requestMapFit: () => set((s) => ({ mapFitRequestSeq: s.mapFitRequestSeq + 1 })),
 
-  setIngestDrivePath: (ingestDrivePath) => set({ ingestDrivePath }),
+  setIngestDrivePath: (ingestDrivePath) =>
+    set({
+      ingestDrivePath,
+      ingestModalOpen: Boolean(ingestDrivePath)
+    }),
+  openIngestModal: (drivePath = null) =>
+    set({
+      ingestModalOpen: true,
+      ingestDrivePath: drivePath ?? null
+    }),
+  closeIngestModal: () =>
+    set({
+      ingestModalOpen: false,
+      ingestDrivePath: null
+    }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   openEditTagModal: (editingTagPoiKey) => set({ editingTagPoiKey }),
   closeEditTagModal: () => set({ editingTagPoiKey: null }),
@@ -750,5 +769,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     const freshKey = await window.droneMate.getArcGisKey()
     set({ settings: updated, arcGisKey: freshKey })
     get().showToast('ArcGIS API key saved securely (OS safeStorage)')
+  },
+
+  renameLibraryRoot: async (rootId, newLabel) => {
+    const trimmed = newLabel.trim()
+    if (!trimmed) return
+    const res = await window.droneMate.renameRoot(rootId, trimmed)
+    set({ settings: res.settings, tree: res.tree })
   }
 }))

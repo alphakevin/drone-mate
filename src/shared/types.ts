@@ -1,12 +1,14 @@
 export type MediaKind = 'video' | 'photo' | 'panorama' | 'hyperlapse'
 export type Orientation = 'landscape' | 'portrait' | 'square'
 export type OrganizationMode = 'preserve-original' | 'separate' | 'universal' | 'hybrid'
-export type ImportPolicy = 'copy' | 'move'
+export type ImportPolicy = 'copy' | 'move' | 'instance'
 export type CoordSystem = 'wgs84' | 'gcj02'
 export type Language = 'en' | 'zh'
 export type MapLayerType = 'satellite' | 'terrain' | 'hybrid' | 'roadmap'
 export type MapProviderId = 'google' | 'osm' | 'arcgis'
 export type FullscreenVideoSource = 'lrf' | 'master'
+export type VirtualTagGroupBy = 'none' | 'year' | 'month'
+export type DateFormatStyle = 'iso' | 'short' | 'long'
 
 export interface TelemetryPoint {
   t: number // seconds from start
@@ -93,7 +95,7 @@ export interface FolderTreeNode {
   name: string
   path: string
   rootId: string
-  kind: 'root' | 'folder' | 'universal-root' | 'universal-trip'
+  kind: 'root' | 'folder' | 'universal-root' | 'universal-group' | 'universal-trip'
   count: number
   readOnly?: boolean
   deviceName?: string
@@ -197,6 +199,8 @@ export interface AppSettings {
   fullscreenVideoSource: FullscreenVideoSource
   showTagDate: boolean
   showTagPlace: boolean
+  virtualTagGroupBy: VirtualTagGroupBy
+  dateFormat: DateFormatStyle
   language: Language
   coordSystem: CoordSystem
   mapProvider: MapProviderId

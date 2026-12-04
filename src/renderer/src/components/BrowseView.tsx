@@ -23,7 +23,14 @@ import {
 } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
 import { revealInOsLabel, t } from '../i18n'
-import { dedupeBundlesByAsset, formatBytes, formatDuration, formatVirtualTagDisplay, thumbUrl } from '../utils/format'
+import {
+  dedupeBundlesByAsset,
+  formatBytes,
+  formatDuration,
+  formatVirtualTagDisplay,
+  getVirtualTagGroupMeta,
+  thumbUrl
+} from '../utils/format'
 import { SelectMenu } from './SelectMenu'
 import type { FolderTreeNode, MediaBundle } from '@shared/types'
 
@@ -63,6 +70,7 @@ export const BrowseView: React.FC = () => {
     openEditTagModal,
     toggleStar,
     updateSettings,
+    renameLibraryRoot,
     handleMissingSource,
     showToast
   } = useAppStore()
@@ -70,6 +78,8 @@ export const BrowseView: React.FC = () => {
   const lang = settings?.language || 'en'
   const showTagDate = settings?.showTagDate ?? true
   const showTagPlace = settings?.showTagPlace ?? true
+  const virtualTagGroupBy = settings?.virtualTagGroupBy || 'none'
+  const dateFormat = settings?.dateFormat || 'iso'
 
   const toggleTagPart = (part: 'date' | 'place'): void => {
     if (part === 'date') {
@@ -81,6 +91,8 @@ export const BrowseView: React.FC = () => {
     }
   }
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  const [renamingRootId, setRenamingRootId] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
   const [contextMenu, setContextMenu] = useState<
     | { kind: 'file'; x: number; y: number; row: RawRow }
     | { kind: 'folder'; x: number; y: number; node: FolderTreeNode; realPath: string | null; poiKey: string | null }
@@ -150,6 +162,36 @@ export const BrowseView: React.FC = () => {
     setExpanded((prev) => ({ ...prev, [id]: !current }))
   }
 
+  const displayTree = useMemo<FolderTreeNode[]>(() => {
+    if (virtualTagGroupBy === 'none') return tree
+    return tree.map((node) => {
+      if (node.kind !== 'universal-root') return node
+      const groupMap = new Map<string, { label: string; children: FolderTreeNode[]; count: number }>()
+      for (const child of node.children) {
+        const meta = getVirtualTagGroupMeta(child.name, virtualTagGroupBy, dateFormat, lang)
+        const existing = groupMap.get(meta.key)
+        if (existing) {
+          existing.children.push(child)
+          existing.count += child.count
+        } else {
+          groupMap.set(meta.key, { label: meta.label, children: [child], count: child.count })
+        }
+      }
+      const groupNodes: FolderTreeNode[] = Array.from(groupMap.entries())
+        .sort(([a], [b]) => b.localeCompare(a))
+        .map(([key, g]) => ({
+          id: `universal-group::${key}`,
+          name: g.label,
+          path: key,
+          rootId: 'universal',
+          kind: 'universal-group',
+          count: g.count,
+          children: g.children
+        }))
+      return { ...node, children: groupNodes }
+    })
+  }, [tree, virtualTagGroupBy, dateFormat, lang])
+
   // Find selected folder node metadata
   const selectedNode = useMemo(() => {
     const find = (nodes: FolderTreeNode[]): FolderTreeNode | null => {
@@ -160,8 +202,8 @@ export const BrowseView: React.FC = () => {
       }
       return null
     }
-    return find(tree)
-  }, [tree, selectedTreeId])
+    return find(displayTree)
+  }, [displayTree, selectedTreeId])
 
   // Bundles inside the selected folder branch
   const folderBundles = useMemo(() => {
@@ -174,6 +216,22 @@ export const BrowseView: React.FC = () => {
             b.kind !== 'hyperlapse' &&
             !/^(panorama|hyperlapse)$/i.test(b.folderName.trim())
         )
+      )
+    }
+    if (selectedNode.kind === 'universal-group') {
+      const poiKeySet = new Set(selectedNode.children.map((c) => c.path))
+      return dedupeBundlesByAsset(
+        bundles.filter((b) => {
+          if (
+            b.kind === 'panorama' ||
+            b.kind === 'hyperlapse' ||
+            /^(panorama|hyperlapse)$/i.test(b.folderName.trim())
+          ) {
+            return false
+          }
+          const poiId = b.poiKey || `${b.dateKey}_${b.folderName}`
+          return poiKeySet.has(poiId)
+        })
       )
     }
     if (selectedNode.kind === 'universal-trip') {
@@ -322,20 +380,71 @@ export const BrowseView: React.FC = () => {
                         : 'text-slate-400'
                 }`}
               />
-              <span
-                className="truncate"
-                title={node.kind === 'universal-root' ? (lang === 'zh' ? '虚拟标签' : 'Virtual Tags') : node.name}
-              >
-                {node.kind === 'universal-root'
-                  ? lang === 'zh'
-                    ? '虚拟标签'
-                    : 'Virtual Tags'
-                  : node.kind === 'universal-trip'
-                    ? formatVirtualTagDisplay(node.name, showTagDate, showTagPlace)
-                    : node.name}
-              </span>
+              {node.kind === 'root' && renamingRootId === node.rootId ? (
+                <input
+                  type="text"
+                  autoFocus
+                  value={renameDraft}
+                  onClick={(e) => e.stopPropagation()}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    e.stopPropagation()
+                    if (e.key === 'Enter') {
+                      const next = renameDraft.trim()
+                      if (next && next !== node.name) {
+                        void renameLibraryRoot(node.rootId, next)
+                      }
+                      setRenamingRootId(null)
+                    } else if (e.key === 'Escape') {
+                      setRenamingRootId(null)
+                    }
+                  }}
+                  onBlur={() => {
+                    const next = renameDraft.trim()
+                    if (next && next !== node.name) {
+                      void renameLibraryRoot(node.rootId, next)
+                    }
+                    setRenamingRootId(null)
+                  }}
+                  className="flex-1 min-w-0 h-5 px-1.5 rounded bg-slate-950 border border-sky-400 text-xs text-white focus:outline-none"
+                />
+              ) : (
+                <span
+                  className="truncate"
+                  title={node.kind === 'universal-root' ? (lang === 'zh' ? '全部媒体' : 'All Media') : node.name}
+                >
+                  {node.kind === 'universal-root'
+                    ? lang === 'zh'
+                      ? '全部媒体'
+                      : 'All Media'
+                    : node.kind === 'universal-trip'
+                      ? formatVirtualTagDisplay(
+                          node.name,
+                          showTagDate,
+                          showTagPlace,
+                          dateFormat,
+                          virtualTagGroupBy,
+                          lang
+                        )
+                      : node.name}
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-1 shrink-0">
+              {node.kind === 'root' && renamingRootId !== node.rootId && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setRenamingRootId(node.rootId)
+                    setRenameDraft(node.name)
+                  }}
+                  title={lang === 'zh' ? '重命名虚拟目录' : 'Rename virtual folder'}
+                  className="p-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-slate-700/80 text-slate-400 hover:text-amber-300 transition"
+                >
+                  <Pencil className="w-3 h-3" />
+                </button>
+              )}
               {node.kind === 'universal-root' && (
                 <div
                   className="inline-flex items-center gap-0.5 mr-0.5"
@@ -395,8 +504,8 @@ export const BrowseView: React.FC = () => {
         </div>
 
         <div className="flex-1 overflow-y-auto custom-scroll p-2 space-y-0.5">
-          {tree.length > 0 ? (
-            renderTreeNodes(tree)
+          {displayTree.length > 0 ? (
+            renderTreeNodes(displayTree)
           ) : (
             <div className="p-4 text-xs text-slate-500 text-center">No library folders configured yet.</div>
           )}
@@ -424,12 +533,25 @@ export const BrowseView: React.FC = () => {
               {selectedNode
                 ? selectedNode.kind === 'universal-root'
                   ? lang === 'zh'
-                    ? '虚拟标签'
-                    : 'Virtual Tags'
-                  : selectedNode.kind === 'universal-trip'
-                    ? `${lang === 'zh' ? '虚拟标签' : 'Virtual Tags'} › ${formatVirtualTagDisplay(selectedNode.name, showTagDate, showTagPlace)}`
-                    : selectedNode.path.replace(/\\/g, ' › ')
-                : 'All Media'}
+                    ? '全部媒体'
+                    : 'All Media'
+                  : selectedNode.kind === 'universal-group'
+                    ? `${lang === 'zh' ? '全部媒体' : 'All Media'} › ${selectedNode.name}`
+                    : selectedNode.kind === 'universal-trip'
+                      ? `${lang === 'zh' ? '全部媒体' : 'All Media'} › ${formatVirtualTagDisplay(
+                          selectedNode.name,
+                          showTagDate,
+                          showTagPlace,
+                          dateFormat,
+                          virtualTagGroupBy,
+                          lang
+                        )}`
+                    : selectedNode.kind === 'root'
+                      ? selectedNode.name
+                      : selectedNode.path.replace(/\\/g, ' › ')
+                : lang === 'zh'
+                  ? '全部媒体'
+                  : 'All Media'}
             </span>
             <span className="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-400 font-mono shrink-0">
               {rows.length}
@@ -873,6 +995,20 @@ export const BrowseView: React.FC = () => {
                 </>
               )}
 
+              {contextMenu.node.kind === 'root' && (
+                <button
+                  onClick={() => {
+                    setRenamingRootId(contextMenu.node.rootId)
+                    setRenameDraft(contextMenu.node.name)
+                    setContextMenu(null)
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-amber-500/15 hover:text-amber-200 flex items-center gap-2 transition"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>{lang === 'zh' ? '重命名虚拟目录...' : 'Rename Virtual Folder...'}</span>
+                </button>
+              )}
+
               {contextMenu.realPath && (
                 <button
                   onClick={() => {
@@ -897,6 +1033,20 @@ export const BrowseView: React.FC = () => {
                 <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                 <span>{t(lang, 'viewOnMap')}</span>
               </button>
+
+              {contextMenu.node.kind === 'root' && (
+                <button
+                  onClick={() => {
+                    setRenamingRootId(contextMenu.node.rootId)
+                    setRenameDraft(contextMenu.node.name)
+                    setContextMenu(null)
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-amber-500/15 hover:text-amber-200 flex items-center gap-2 transition"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>{lang === 'zh' ? '重命名虚拟目录...' : 'Rename Virtual Folder...'}</span>
+                </button>
+              )}
 
               {contextMenu.realPath && (
                 <button

@@ -25,6 +25,7 @@ export interface DroneMateApi {
   pickFolder: () => Promise<string | null>
   addRoot: (dirPath: string, readOnly: boolean, deviceName?: string) => Promise<{ settings: AppSettings; indexedCount: number }>
   removeRoot: (rootId: string) => Promise<AppSettings>
+  renameRoot: (rootId: string, newLabel: string) => Promise<{ settings: AppSettings; tree: FolderTreeNode[] }>
 
   getCatalog: () => Promise<{ bundles: MediaBundle[]; pois: PoiCluster[]; tree: FolderTreeNode[] }>
   scanAll: () => Promise<{ indexedCount: number; bundles: MediaBundle[]; pois: PoiCluster[]; tree: FolderTreeNode[] }>
@@ -80,6 +81,7 @@ const api: DroneMateApi = {
   pickFolder: () => ipcRenderer.invoke('settings:pickFolder'),
   addRoot: (dirPath, readOnly, deviceName) => ipcRenderer.invoke('settings:addRoot', dirPath, readOnly, deviceName),
   removeRoot: (rootId) => ipcRenderer.invoke('settings:removeRoot', rootId),
+  renameRoot: (rootId, newLabel) => ipcRenderer.invoke('settings:renameRoot', rootId, newLabel),
 
   getCatalog: () => ipcRenderer.invoke('catalog:getAll'),
   scanAll: () => ipcRenderer.invoke('catalog:scanAll'),

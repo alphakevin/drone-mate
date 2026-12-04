@@ -1,5 +1,5 @@
 import gcoord from 'gcoord'
-import type { CoordSystem, MediaBundle, TelemetryPoint } from '@shared/types'
+import type { CoordSystem, DateFormatStyle, Language, MediaBundle, TelemetryPoint, VirtualTagGroupBy } from '@shared/types'
 
 export function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B'
@@ -26,33 +26,142 @@ export function formatTimecode(sec: number): string {
   return `00:${String(m).padStart(2, '0')}:${s.toFixed(1).padStart(4, '0')}`
 }
 
+export interface ParsedTagDate {
+  year: number
+  month: number
+  day: number
+  isoDate: string
+  place: string
+}
+
+export function parseVirtualTag(rawTag: string): ParsedTagDate | null {
+  const trimmed = rawTag.trim()
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})(?:\s+(.*))?$/.exec(trimmed)
+  if (isoMatch) {
+    const year = Number(isoMatch[1])
+    const month = Number(isoMatch[2])
+    const day = Number(isoMatch[3])
+    return {
+      year,
+      month,
+      day,
+      isoDate: `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`,
+      place: (isoMatch[4] || '').trim()
+    }
+  }
+  const compactMatch = /^(\d{4})(\d{2})(\d{2})(?:\s+(.*))?$/.exec(trimmed)
+  if (compactMatch) {
+    const year = Number(compactMatch[1])
+    const month = Number(compactMatch[2])
+    const day = Number(compactMatch[3])
+    return {
+      year,
+      month,
+      day,
+      isoDate: `${compactMatch[1]}-${compactMatch[2]}-${compactMatch[3]}`,
+      place: (compactMatch[4] || '').trim()
+    }
+  }
+  return null
+}
+
+/**
+ * Formats a YYYY-MM-DD or YYYYMMDD date string according to the user's dateFormat and grouping scope.
+ * - `iso`: always `2026-01-20`
+ * - `short`: `2026/1/20` (full), `1/20` (year-grouped), `20` (month-grouped)
+ * - `long`: `Jan 20, 2026` (full), `Jan 20` (year-grouped), `20` (month-grouped)
+ */
+export function formatDateByStyle(
+  rawDate: string,
+  dateFormat: DateFormatStyle = 'iso',
+  groupBy: VirtualTagGroupBy = 'none',
+  lang: Language = 'en'
+): string {
+  const parsed = parseVirtualTag(rawDate)
+  if (!parsed) return rawDate
+  if (dateFormat === 'iso') {
+    return parsed.isoDate
+  }
+
+  const { year, month, day } = parsed
+  if (dateFormat === 'short') {
+    if (groupBy === 'month') return lang === 'zh' ? `${day}日` : String(day)
+    if (groupBy === 'year') return `${month}/${day}`
+    return `${year}/${month}/${day}`
+  }
+
+  // 'long' localized format
+  if (groupBy === 'month') {
+    return lang === 'zh' ? `${day}日` : String(day)
+  }
+  const d = new Date(year, month - 1, day)
+  const locale = lang === 'zh' ? 'zh-CN' : 'en-US'
+  if (groupBy === 'year') {
+    return new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' }).format(d)
+  }
+  return new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric' }).format(d)
+}
+
+/**
+ * Returns the group key & display label for a virtual tag when grouped by year or month.
+ */
+export function getVirtualTagGroupMeta(
+  rawTagOrDate: string,
+  groupBy: VirtualTagGroupBy,
+  dateFormat: DateFormatStyle = 'iso',
+  lang: Language = 'en'
+): { key: string; label: string } {
+  const parsed = parseVirtualTag(rawTagOrDate)
+  if (!parsed) {
+    return { key: '0000', label: lang === 'zh' ? '未标注日期' : 'Undated' }
+  }
+  const { year, month } = parsed
+  const mm = String(month).padStart(2, '0')
+  if (groupBy === 'year') {
+    return {
+      key: String(year),
+      label: lang === 'zh' ? `${year}年` : String(year)
+    }
+  }
+  // groupBy === 'month'
+  const key = `${year}-${mm}`
+  if (dateFormat === 'iso') {
+    return { key, label: key }
+  }
+  if (dateFormat === 'short') {
+    return { key, label: `${year}/${month}` }
+  }
+  const d = new Date(year, month - 1, 1)
+  const locale = lang === 'zh' ? 'zh-CN' : 'en-US'
+  return {
+    key,
+    label: new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short' }).format(d)
+  }
+}
+
 /**
  * Formats a Virtual Tag (`YYYY-MM-DD Place` or `YYYYMMDD Place`) based on
- * the user's Date / Place visibility preferences, normalizing dates to ISO format.
+ * Date / Place visibility, Date Format (`iso` | `short` | `long`), and Grouping (`none` | `year` | `month`).
  */
 export function formatVirtualTagDisplay(
   rawTag: string,
   showDate = true,
-  showPlace = true
+  showPlace = true,
+  dateFormat: DateFormatStyle = 'iso',
+  groupBy: VirtualTagGroupBy = 'none',
+  lang: Language = 'en'
 ): string {
   const trimmed = rawTag.trim()
-  let datePart = ''
-  let placePart = trimmed
-
-  const isoMatch = /^(\d{4}-\d{2}-\d{2})(?:\s+(.*))?$/.exec(trimmed)
-  if (isoMatch) {
-    datePart = isoMatch[1]
-    placePart = (isoMatch[2] || '').trim()
-  } else {
-    const compactMatch = /^(\d{4})(\d{2})(\d{2})(?:\s+(.*))?$/.exec(trimmed)
-    if (compactMatch) {
-      datePart = `${compactMatch[1]}-${compactMatch[2]}-${compactMatch[3]}`
-      placePart = (compactMatch[4] || '').trim()
-    }
-  }
+  const parsed = parseVirtualTag(trimmed)
+  const datePart = parsed ? formatDateByStyle(parsed.isoDate, dateFormat, groupBy, lang) : ''
+  const placePart = parsed ? parsed.place : trimmed
 
   if (showDate && showPlace) {
-    return datePart && placePart ? `${datePart} ${placePart}` : datePart || placePart || trimmed
+    if (datePart && placePart) {
+      const sep = dateFormat === 'iso' && groupBy === 'none' ? ' ' : ' - '
+      return `${datePart}${sep}${placePart}`
+    }
+    return datePart || placePart || trimmed
   }
   if (showDate && !showPlace) {
     return datePart || placePart || trimmed

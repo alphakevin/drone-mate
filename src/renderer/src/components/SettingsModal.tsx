@@ -1,8 +1,9 @@
 import React, { useState } from 'react'
 import { FolderPlus, Globe2, KeyRound, ShieldCheck, Trash2, X } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
+import { formatVirtualTagDisplay, getVirtualTagGroupMeta } from '../utils/format'
 import { MAP_PROVIDER_LIST } from './map/registry'
-import type { OrganizationMode } from '@shared/types'
+import type { DateFormatStyle, ImportPolicy, OrganizationMode, VirtualTagGroupBy } from '@shared/types'
 
 export const SettingsModal: React.FC = () => {
   const {
@@ -246,9 +247,18 @@ export const SettingsModal: React.FC = () => {
             </div>
           </div>
 
-          {/* Default Import Settings */}
+          {/* Default Target Media Storage Directory & Strategy */}
           <div className="space-y-2">
-            <span className="font-semibold text-slate-200">Default Import Destination &amp; Strategy</span>
+            <span className="font-semibold text-slate-200">
+              {settings.language === 'zh'
+                ? '默认目标媒体存储目录与导入策略'
+                : 'Default Target Media Storage Directory & Strategy'}
+            </span>
+            <p className="text-[11px] text-slate-400">
+              {settings.language === 'zh'
+                ? '使用复制或移动导入时，默认将媒体归档到此目录；可在导入窗口中随时切换目标目录。'
+                : 'Default target folder when copying or moving media on import (can be overridden per import).'}
+            </p>
             <div className="flex items-center gap-2">
               <input
                 type="text"
@@ -260,19 +270,36 @@ export const SettingsModal: React.FC = () => {
                 onClick={() => void handlePickImportDest()}
                 className="h-8 px-3 rounded-lg border border-slate-700 bg-slate-900 hover:border-sky-500 text-slate-200"
               >
-                Browse
+                {settings.language === 'zh' ? '选择目录' : 'Browse'}
               </button>
             </div>
-            <select
-              value={settings.organizationMode}
-              onChange={(e) => void updateSettings({ organizationMode: e.target.value as OrganizationMode })}
-              className="w-full h-8 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-200"
-            >
-              <option value="preserve-original">Preserve Original Card Structure + Virtual Tags (Recommended)</option>
-              <option value="separate">Separate per Device (Device\Organized\YYYYMMDD Location)</option>
-              <option value="universal">Universal by Trip (Organized\YYYYMMDD Location)</option>
-              <option value="hybrid">Trip + Device Subfolder (Organized\YYYYMMDD Location\Device)</option>
-            </select>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <select
+                value={settings.importPolicy}
+                onChange={(e) => void updateSettings({ importPolicy: e.target.value as ImportPolicy })}
+                className="h-8 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-200"
+              >
+                <option value="copy">
+                  {settings.language === 'zh' ? '默认方式：安全复制并校验' : 'Default Mode: Copy & Verify'}
+                </option>
+                <option value="move">
+                  {settings.language === 'zh' ? '默认方式：移动文件' : 'Default Mode: Move Files'}
+                </option>
+                <option value="instance">
+                  {settings.language === 'zh' ? '默认方式：原地实例模式（不复制）' : 'Default Mode: Instance (In-Place)'}
+                </option>
+              </select>
+              <select
+                value={settings.organizationMode}
+                onChange={(e) => void updateSettings({ organizationMode: e.target.value as OrganizationMode })}
+                className="h-8 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-200"
+              >
+                <option value="preserve-original">Preserve Original Card Structure + Virtual Tags (Recommended)</option>
+                <option value="separate">Separate per Device (Device\Organized\YYYY-MM-DD Location)</option>
+                <option value="universal">Universal by Trip (Organized\YYYY-MM-DD Location)</option>
+                <option value="hybrid">Trip + Device Subfolder (Organized\YYYY-MM-DD Location\Device)</option>
+              </select>
+            </div>
           </div>
 
           {/* Default Full-Screen Video Source */}
@@ -359,6 +386,109 @@ export const SettingsModal: React.FC = () => {
                 </button>
               </div>
             </div>
+
+            {/* Group Virtual Tags By: None | Year | Month */}
+            <div className="flex items-center justify-between gap-3 pt-2">
+              <div>
+                <div className="font-semibold text-slate-200">
+                  {settings.language === 'zh' ? '虚拟标签分组方式' : 'Group Virtual Tags By'}
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  {settings.language === 'zh'
+                    ? '在浏览与导入视图中按年份、月份或不分组展示虚拟标签'
+                    : 'Group virtual tags by year, month, or flat list in Browse & Import'}
+                </div>
+              </div>
+              <div className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 shrink-0">
+                {(
+                  [
+                    ['none', settings.language === 'zh' ? '不分组' : 'None'],
+                    ['year', settings.language === 'zh' ? '按年' : 'Year'],
+                    ['month', settings.language === 'zh' ? '按月' : 'Month']
+                  ] as Array<[VirtualTagGroupBy, string]>
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => void updateSettings({ virtualTagGroupBy: val })}
+                    className={`px-2.5 py-1 rounded-md transition ${
+                      (settings.virtualTagGroupBy || 'none') === val
+                        ? 'bg-sky-500 text-slate-950 font-semibold'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Date Format: ISO | Short | Long */}
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <div>
+                <div className="font-semibold text-slate-200">
+                  {settings.language === 'zh' ? '日期显示格式' : 'Date Format'}
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  {settings.language === 'zh'
+                    ? 'ISO (2026-01-20)、简短 (2026/1/20, 1/20) 或本地化长格式'
+                    : 'ISO (2026-01-20), Short (2026/1/20, 1/20), or Long (Jan 20, 2026)'}
+                </div>
+              </div>
+              <div className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 shrink-0">
+                {(
+                  [
+                    ['iso', 'ISO'],
+                    ['short', settings.language === 'zh' ? '简短' : 'Short'],
+                    ['long', settings.language === 'zh' ? '长格式' : 'Long']
+                  ] as Array<[DateFormatStyle, string]>
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => void updateSettings({ dateFormat: val })}
+                    className={`px-2.5 py-1 rounded-md transition ${
+                      (settings.dateFormat || 'iso') === val
+                        ? 'bg-sky-500 text-slate-950 font-semibold'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Live Preview */}
+            {(() => {
+              const sampleRaw = settings.language === 'zh' ? '2026-01-20 天山天池' : '2026-01-20 Mountain Musk'
+              const groupBy = settings.virtualTagGroupBy || 'none'
+              const fmt = settings.dateFormat || 'iso'
+              const tagText = formatVirtualTagDisplay(
+                sampleRaw,
+                settings.showTagDate ?? true,
+                settings.showTagPlace ?? true,
+                fmt,
+                groupBy,
+                settings.language
+              )
+              const groupLabel =
+                groupBy === 'none'
+                  ? null
+                  : getVirtualTagGroupMeta(sampleRaw, groupBy, fmt, settings.language).label
+              return (
+                <div className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-300 font-mono flex items-center gap-2">
+                  <span className="text-slate-500">{settings.language === 'zh' ? '预览:' : 'Preview:'}</span>
+                  {groupLabel && (
+                    <>
+                      <span className="text-amber-300">{groupLabel}</span>
+                      <span className="text-slate-600">›</span>
+                    </>
+                  )}
+                  <span className="text-sky-300">{tagText}</span>
+                </div>
+              )
+            })()}
           </div>
 
           {/* Language */}

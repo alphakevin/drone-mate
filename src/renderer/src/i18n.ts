@@ -5,7 +5,7 @@ const dict = {
     browse: 'Browse',
     mapView: 'Map View',
     searchPlaceholder: 'Search filename, lens (168mm), device, or trip...',
-    importCard: 'Import Card / Folder',
+    importCard: 'Import',
     rescan: 'Rescan',
     scanning: 'Scanning...',
     settings: 'Settings',
@@ -60,13 +60,16 @@ const dict = {
     dismiss: 'Dismiss',
     copyVerify: 'Copy & Verify (keep card intact)',
     moveFiles: 'Move Files',
+    instanceMode: 'Instance (In-Place)',
+    instanceModeDesc: 'Use files directly where they are (no copy/move) — ideal for external drives & NAS',
+    mountInPlace: 'Mount In-Place',
     keepLrf: 'Keep .LRF proxies (0ms instant preview)'
   },
   zh: {
     browse: '文件浏览',
     mapView: '地图视图',
     searchPlaceholder: '搜索文件名、焦段 (168mm)、设备或地点...',
-    importCard: '导入存储卡 / 目录',
+    importCard: '导入',
     rescan: '重新扫描',
     scanning: '扫描中...',
     settings: '设置',
@@ -121,6 +124,9 @@ const dict = {
     dismiss: '关闭',
     copyVerify: '安全复制并校验（保留原卡）',
     moveFiles: '移动文件',
+    instanceMode: '原地实例模式（不复制/不移动）',
+    instanceModeDesc: '直接使用原路径媒体文件（只读挂载），适合移动硬盘或 NAS 存储',
+    mountInPlace: '原地挂载索引',
     keepLrf: '保留 .LRF 代理文件（极速零延迟预览）'
   }
 } as const

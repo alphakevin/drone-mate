@@ -3,17 +3,26 @@ import path from 'path'
 import crypto from 'crypto'
 import { app, safeStorage } from 'electron'
 import dotenv from 'dotenv'
-import type { AppSettings, LibraryRoot, MapProviderId } from '@shared/types'
+import type {
+  AppSettings,
+  DateFormatStyle,
+  ImportPolicy,
+  LibraryRoot,
+  MapProviderId,
+  VirtualTagGroupBy
+} from '@shared/types'
 
 interface StoredConfig {
   libraryRoots: LibraryRoot[]
   importDestinationRoot: string
   organizationMode: 'preserve-original' | 'separate' | 'universal' | 'hybrid'
-  importPolicy: 'copy' | 'move'
+  importPolicy: ImportPolicy
   keepLrfProxies: boolean
   fullscreenVideoSource: 'lrf' | 'master'
   showTagDate: boolean
   showTagPlace: boolean
+  virtualTagGroupBy?: VirtualTagGroupBy
+  dateFormat?: DateFormatStyle
   language: 'en' | 'zh'
   coordSystem: 'wgs84' | 'gcj02'
   mapProvider?: MapProviderId
@@ -89,6 +98,8 @@ export class SettingsService {
       fullscreenVideoSource: 'lrf',
       showTagDate: true,
       showTagPlace: true,
+      virtualTagGroupBy: 'none',
+      dateFormat: 'iso',
       language: 'en',
       coordSystem: 'wgs84'
     }
@@ -193,6 +204,8 @@ export class SettingsService {
       fullscreenVideoSource: this.config.fullscreenVideoSource || 'lrf',
       showTagDate: this.config.showTagDate !== false,
       showTagPlace: this.config.showTagPlace !== false,
+      virtualTagGroupBy: this.config.virtualTagGroupBy || 'none',
+      dateFormat: this.config.dateFormat || 'iso',
       language: this.config.language,
       coordSystem: this.config.coordSystem,
       mapProvider: this.config.mapProvider || defaultProvider,
@@ -214,23 +227,41 @@ export class SettingsService {
     return this.getSettings()
   }
 
-  public addLibraryRoot(dirPath: string, readOnly = false, deviceName?: string): LibraryRoot {
+  public addLibraryRoot(
+    dirPath: string,
+    readOnly = false,
+    deviceName?: string,
+    customLabel?: string
+  ): LibraryRoot {
     const normalized = path.resolve(dirPath)
     const existing = this.config.libraryRoots.find(
       (r) => path.resolve(r.path).toLowerCase() === normalized.toLowerCase()
     )
     if (existing) return existing
 
+    const label = customLabel?.trim() || path.basename(normalized) || normalized
     const root: LibraryRoot = {
       id: this.hashId(normalized),
-      label: path.basename(normalized) || normalized,
+      label,
       path: normalized,
-      deviceName: deviceName || path.basename(normalized),
+      deviceName: deviceName || label,
       readOnly
     }
     this.config.libraryRoots.push(root)
     this.saveConfig()
     return root
+  }
+
+  public renameLibraryRoot(rootId: string, newLabel: string): AppSettings {
+    const trimmed = newLabel.trim()
+    if (trimmed) {
+      const target = this.config.libraryRoots.find((r) => r.id === rootId)
+      if (target) {
+        target.label = trimmed
+        this.saveConfig()
+      }
+    }
+    return this.getSettings()
   }
 
   public removeLibraryRoot(rootId: string): void {

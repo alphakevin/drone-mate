@@ -339,6 +339,7 @@ export const MapView: React.FC = () => {
   const coordSystem = settings?.coordSystem || 'wgs84'
   const showTagDate = settings?.showTagDate ?? true
   const showTagPlace = settings?.showTagPlace ?? true
+  const dateFormat = settings?.dateFormat || 'iso'
 
   const activePoi = useMemo(() => {
     return pois.find((p) => p.id === activePoiId) || pois[0] || null
@@ -710,7 +711,7 @@ export const MapView: React.FC = () => {
                   title={activePoi ? activePoi.name : undefined}
                 >
                   {activePoi
-                    ? formatVirtualTagDisplay(activePoi.name, showTagDate, showTagPlace)
+                    ? formatVirtualTagDisplay(activePoi.name, showTagDate, showTagPlace, dateFormat, 'none', lang)
                     : 'No POI Selected'}
                 </h2>
                 {activePoi && (

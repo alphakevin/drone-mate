@@ -457,9 +457,10 @@ export class CatalogService {
 
   public setVirtualTag(poiKey: string, tagName: string, dateKey: string): void {
     if (!this.db) return
+    const normalized = formatVirtualTagName(tagName, dateKey)
     this.db.run(
       'INSERT OR REPLACE INTO virtual_tags (poi_key, tag_name, date_key, updated_at) VALUES (?, ?, ?, ?)',
-      [poiKey, tagName.trim(), dateKey, new Date().toISOString()]
+      [poiKey, normalized, dateKey, new Date().toISOString()]
     )
     this.scheduleSave()
   }
@@ -608,7 +609,7 @@ export class CatalogService {
 
     tree.push({
       id: 'universal',
-      name: 'Virtual Tags',
+      name: 'All Media',
       path: 'universal',
       rootId: 'universal',
       kind: 'universal-root',

@@ -29,6 +29,7 @@ export const App: React.FC = () => {
     connectedDrives,
     setConnectedDrives,
     setIngestDrivePath,
+    openIngestModal,
     setSettingsOpen,
     isScanning,
     scanProgress,
@@ -79,13 +80,8 @@ export const App: React.FC = () => {
     }
   }, [])
 
-  const handleImportButton = async (): Promise<void> => {
-    if (connectedDrives.length > 0) {
-      setIngestDrivePath(connectedDrives[0].driveLetter)
-      return
-    }
-    const picked = await window.droneMate.pickFolder()
-    if (picked) setIngestDrivePath(picked)
+  const handleImportButton = (): void => {
+    openIngestModal(connectedDrives[0]?.driveLetter ?? null)
   }
 
   return (

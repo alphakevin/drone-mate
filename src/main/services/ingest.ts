@@ -4,7 +4,7 @@ import { countMediaFiles, scanLibraryRoot } from './scanner'
 import { fingerprintMediaDrive } from './driveWatcher'
 import { haversineKm, type GeocoderService } from './geocoder'
 import { AUTO_VIRTUAL_TAG_MERGE_RADIUS_KM } from './poiKey'
-import type { CatalogService } from './catalog'
+import { formatIsoDate, type CatalogService } from './catalog'
 import type { SettingsService } from './settings'
 import type {
   IngestClusterPreview,
@@ -244,7 +244,7 @@ export class IngestService {
       pendingClusters.push({
         id: `cluster_${i}_${rc.dateKey}`,
         dateKey: rc.dateKey,
-        suggestedName: `${rc.dateKey} ${placeName}`,
+        suggestedName: `${formatIsoDate(rc.dateKey)} ${placeName}`,
         lat: rc.lat,
         lng: rc.lng,
         newBundles,
@@ -349,17 +349,79 @@ export class IngestService {
       const chosenName = selectedMap.get(c.id)
       if (!chosenName) continue
       for (const b of c.newBundles) {
-        const destDir = IngestService.buildDestinationDir(
-          req.destinationRoot,
-          req.organizationMode,
-          req.deviceModel,
-          chosenName,
-          req.driveLetter,
-          b.folderPath
-        )
+        const destDir =
+          req.importPolicy === 'instance'
+            ? b.folderPath
+            : IngestService.buildDestinationDir(
+                req.destinationRoot,
+                req.organizationMode,
+                req.deviceModel,
+                chosenName,
+                req.driveLetter,
+                b.folderPath
+              )
         destDirs.add(destDir)
         workItems.push({ bundle: b, destDir, virtualTagName: chosenName, dateKey: c.dateKey })
         totalBytes += b.totalSize
+      }
+    }
+
+    const sourceLeaf = path.basename(req.driveLetter.replace(/[\\/]+$/, ''))
+    const defaultVirtualFolderName =
+      sourceLeaf && !/^[a-zA-Z]:$/.test(sourceLeaf)
+        ? sourceLeaf
+        : path.basename(req.destinationRoot.replace(/[\\/]+$/, '')) || req.deviceModel
+
+    // Instance (In-Place) mode: never copy or move files; mount the source drive/NAS read-only in place
+    if (req.importPolicy === 'instance') {
+      onProgress({
+        status: 'running',
+        percent: 25,
+        currentFile: path.basename(req.driveLetter) || req.driveLetter,
+        copiedFiles: 0,
+        totalFiles: 0,
+        copiedBundles: 0,
+        totalBundles: workItems.length,
+        bytesCopied: 0,
+        totalBytes: 0,
+        message: 'Indexing media in place (no files copied or moved)...'
+      })
+
+      const root = this.settings.addLibraryRoot(req.driveLetter, true, req.deviceModel, defaultVirtualFolderName)
+      const { bundles, tracks } = await scanLibraryRoot(root)
+
+      const tagByBase = new Map<string, { tagName: string; dateKey: string }>()
+      for (const item of workItems) {
+        tagByBase.set(`${item.bundle.baseName.toLowerCase()}|${item.bundle.dateKey}`, {
+          tagName: item.virtualTagName,
+          dateKey: item.dateKey
+        })
+      }
+      for (const b of bundles) {
+        const match = tagByBase.get(`${b.baseName.toLowerCase()}|${b.dateKey}`)
+        if (match) {
+          const key = b.poiKey || `${b.dateKey}_${b.folderName}`
+          this.catalog.setVirtualTag(key, match.tagName, match.dateKey)
+        }
+      }
+
+      this.catalog.upsertBundles(bundles, tracks)
+
+      onProgress({
+        status: 'completed',
+        percent: 100,
+        currentFile: 'Done',
+        copiedFiles: 0,
+        totalFiles: 0,
+        copiedBundles: workItems.length,
+        totalBundles: workItems.length,
+        bytesCopied: 0,
+        totalBytes: 0
+      })
+
+      return {
+        copiedBundles: workItems.length,
+        destinationPaths: [req.driveLetter]
       }
     }
 
@@ -442,8 +504,8 @@ export class IngestService {
       copiedBundles++
     }
 
-    // Ensure destination root is registered, re-indexed, AND attach Virtual Date/Place Tags in SQLite!
-    const root = this.settings.addLibraryRoot(req.destinationRoot, false, req.deviceModel)
+    // Ensure destination root is registered (merges if same target folder already exists), re-indexed, AND attach Virtual Date/Place Tags in SQLite!
+    const root = this.settings.addLibraryRoot(req.destinationRoot, false, req.deviceModel, defaultVirtualFolderName)
     const { bundles, tracks } = await scanLibraryRoot(root)
 
     // Map imported bundle baseNames -> chosen virtual tag name so original DCIM structure gets rich Date/Place tags!

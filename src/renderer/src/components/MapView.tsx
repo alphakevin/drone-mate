@@ -748,7 +748,7 @@ export const MapView: React.FC = () => {
                   value: 'roadmap',
                   label: t(lang, 'map.roadmap'),
                   description:
-                    lang === 'zh' ? 'OpenStreetMap 矢量街道地图' : 'OpenStreetMap street & road layer'
+                    lang === 'zh' ? '矢量街道与道路地图' : 'Standard street & road layer'
                 }
               ]
               return (
@@ -762,8 +762,8 @@ export const MapView: React.FC = () => {
               )
             })()}
 
-            {/* GPS Coordinate Datum Dropdown (2D only — 3D Satellite always uses exact WGS-84) */}
-            {mapDimension === '2d' && (
+            {/* GPS Coordinate Datum Dropdown (2D only; hidden for AMap which always uses GCJ-02) */}
+            {mapDimension === '2d' && settings?.mapProvider !== 'amap' && (
               <SelectMenu
                 prefix="GPS"
                 icon={<Globe2 className="w-3.5 h-3.5 text-emerald-400" />}

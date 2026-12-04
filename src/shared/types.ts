@@ -5,7 +5,7 @@ export type ImportPolicy = 'copy' | 'move' | 'instance'
 export type CoordSystem = 'wgs84' | 'gcj02'
 export type Language = 'en' | 'zh'
 export type MapLayerType = 'satellite' | 'terrain' | 'hybrid' | 'roadmap'
-export type MapProviderId = 'google' | 'osm' | 'arcgis'
+export type MapProviderId = 'google' | 'osm' | 'arcgis' | 'amap'
 export type FullscreenVideoSource = 'lrf' | 'master'
 export type VirtualTagGroupBy = 'none' | 'year' | 'month'
 export type DateFormatStyle = 'iso' | 'short' | 'long'
@@ -218,4 +218,8 @@ export interface AppSettings {
   googleMapsKeySource: 'settings' | 'env' | 'none'
   hasArcGisKey: boolean
   arcGisKeySource: 'settings' | 'env' | 'none'
+  hasAmapKey: boolean
+  amapKeySource: 'settings' | 'env' | 'none'
+  hasAmapSecurityCode: boolean
+  amapSecurityCodeSource: 'settings' | 'env' | 'none'
 }

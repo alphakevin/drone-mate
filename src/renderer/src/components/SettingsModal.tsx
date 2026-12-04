@@ -14,12 +14,15 @@ export const SettingsModal: React.FC = () => {
     updateSettings,
     saveGoogleMapsKey,
     saveArcGisKey,
+    saveAmapCredentials,
     rescanAll,
     showToast
   } = useAppStore()
 
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [arcGisKeyInput, setArcGisKeyInput] = useState('')
+  const [amapKeyInput, setAmapKeyInput] = useState('')
+  const [amapSecInput, setAmapSecInput] = useState('')
   const [addingRoot, setAddingRoot] = useState(false)
 
   useEffect(() => {
@@ -69,6 +72,13 @@ export const SettingsModal: React.FC = () => {
     setArcGisKeyInput('')
   }
 
+  const handleSaveAmapCredentials = async (): Promise<void> => {
+    if (!amapKeyInput.trim() && !amapSecInput.trim()) return
+    await saveAmapCredentials(amapKeyInput, amapSecInput)
+    setAmapKeyInput('')
+    setAmapSecInput('')
+  }
+
   const handlePickImportDest = async (): Promise<void> => {
     const picked = await window.droneMate.pickFolder()
     if (picked) {
@@ -102,7 +112,7 @@ export const SettingsModal: React.FC = () => {
               <Globe2 className="w-4 h-4 text-sky-400" />
               <span>{t(settings.language, 'mapProviders.sectionTitle')}</span>
             </span>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {MAP_PROVIDER_LIST.map((provider) => {
                 const active = settings.mapProvider === provider.id
                 return (
@@ -219,6 +229,69 @@ export const SettingsModal: React.FC = () => {
             <p className="text-[11px] text-slate-400 flex items-center gap-1">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <span>Stored encrypted locally via Electron safeStorage. Used only when ArcGIS Online (BYOK) is selected.</span>
+            </p>
+          </div>
+
+          {/* AMap (高德地图) Web JS API v2 Key & Security JS Code */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-slate-200 flex items-center gap-1.5">
+                <KeyRound className="w-4 h-4 text-cyan-400" />
+                <span>{settings.language === 'zh' ? '高德地图 Web 端 JS API Key 与安全密钥' : 'AMap JS API v2 Key & Security Code'}</span>
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-mono text-[10px]">
+                {settings.hasAmapKey && settings.hasAmapSecurityCode
+                  ? settings.amapKeySource === 'settings' || settings.amapSecurityCodeSource === 'settings'
+                    ? 'Encrypted (safeStorage)'
+                    : 'Loaded from .env.local'
+                  : settings.hasAmapKey || settings.hasAmapSecurityCode
+                    ? 'Incomplete'
+                    : 'Not Configured'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                type="password"
+                value={amapKeyInput}
+                onChange={(e) => setAmapKeyInput(e.target.value)}
+                placeholder={
+                  settings.hasAmapKey
+                    ? '•••••••••••• (New AMap Key)'
+                    : settings.language === 'zh'
+                      ? '粘贴高德 Web 端 Key...'
+                      : 'Paste AMap Web JS API Key...'
+                }
+                className="h-8 px-3 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 focus:outline-none focus:border-sky-500"
+              />
+              <div className="flex items-center gap-2">
+                <input
+                  type="password"
+                  value={amapSecInput}
+                  onChange={(e) => setAmapSecInput(e.target.value)}
+                  placeholder={
+                    settings.hasAmapSecurityCode
+                      ? '•••••••••••• (New securityJsCode)'
+                      : settings.language === 'zh'
+                        ? '粘贴安全密钥 (securityJsCode)...'
+                        : 'Paste securityJsCode...'
+                  }
+                  className="flex-1 min-w-0 h-8 px-3 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+                <button
+                  onClick={() => void handleSaveAmapCredentials()}
+                  className="h-8 px-3 rounded-lg bg-sky-500 text-slate-950 font-semibold hover:bg-sky-400 shrink-0"
+                >
+                  Save
+                </button>
+              </div>
+            </div>
+            <p className="text-[11px] text-slate-400 flex items-center gap-1">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>
+                {settings.language === 'zh'
+                  ? '使用 Electron safeStorage 本地加密保存。仅在选择高德地图时使用（需同时配置 Key 与安全密钥）。'
+                  : 'Stored encrypted locally via Electron safeStorage. Requires both AMap Web JS API Key and securityJsCode.'}
+              </span>
             </p>
           </div>
 

@@ -126,6 +126,14 @@
       "noKeyDesc": "请在「设置」中填入 ArcGIS Location Platform API Key，或切换为免 Key 的 OpenStreetMap 地图源。",
       "errorTitle": "ArcGIS 地图加载失败",
       "errorDesc": "您的 ArcGIS API Key 可能无效、已过期或受限。请在「设置」中更新 Key 或切换为 OpenStreetMap。"
+    },
+    "amap": {
+      "label": "高德地图（自带 Key）",
+      "description": "国内直连 GCJ-02 精准对齐的卫星图、混合路网与 3D 矢量街道地图（需 Key + 安全密钥）。",
+      "noKeyTitle": "尚未配置高德地图 Key 或安全密钥",
+      "noKeyDesc": "请在「设置」中同时填入高德 Web 端 JS API Key 与安全密钥 (securityJsCode)，或切换为免 Key 的 OpenStreetMap。",
+      "errorTitle": "高德地图加载失败",
+      "errorDesc": "高德 Key 或安全密钥可能无效、受限或网络不可达。请在「设置」中检查配置或切换其他地图源。"
     }
   },
   "player": {

@@ -126,6 +126,14 @@
       "noKeyDesc": "Add your ArcGIS Location Platform API key in Settings, or switch the map provider to OpenStreetMap (no key required).",
       "errorTitle": "ArcGIS Maps Failed to Load",
       "errorDesc": "Your ArcGIS API key may be invalid, expired, or restricted. Please update the key or switch to OpenStreetMap in Settings."
+    },
+    "amap": {
+      "label": "AMap / Gaode (BYOK)",
+      "description": "China-aligned GCJ-02 Satellite, Hybrid & 3D vector streets using your AMap JS API v2 key & security code.",
+      "noKeyTitle": "AMap Credentials Not Configured",
+      "noKeyDesc": "Add both your AMap Web JS API Key and securityJsCode in Settings, or switch the map provider to OpenStreetMap.",
+      "errorTitle": "AMap Failed to Load",
+      "errorDesc": "Your AMap Key or securityJsCode may be invalid, restricted, or unreachable. Please verify your credentials or switch providers in Settings."
     }
   },
   "player": {

@@ -392,6 +392,11 @@ function registerIpc(): void {
     settingsService.setArcGisApiKey(key)
     return settingsService.getSettings()
   })
+  ipcMain.handle('settings:getAmapCredentials', () => settingsService.getAmapCredentials())
+  ipcMain.handle('settings:setAmapCredentials', (_e, key: string, securityJsCode: string) => {
+    settingsService.setAmapCredentials(key, securityJsCode)
+    return settingsService.getSettings()
+  })
   ipcMain.handle('settings:update', (_e, patch: Partial<AppSettings>) => {
     const updated = settingsService.updateSettings(patch)
     if (patch.language) {

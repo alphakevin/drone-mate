@@ -1,6 +1,7 @@
 import { GoogleFlightMap } from './providers/google/GoogleFlightMap'
 import { OsmFlightMap } from './providers/osm/OsmFlightMap'
 import { ArcGisFlightMap } from './providers/arcgis/ArcGisFlightMap'
+import { AmapFlightMap } from './providers/amap/AmapFlightMap'
 import type { MapProviderId } from '@shared/types'
 import type { MapProviderDefinition } from './types'
 
@@ -41,11 +42,22 @@ export const MAP_PROVIDERS: Record<MapProviderId, MapProviderDefinition> = {
     supportedLayers2D: ['satellite', 'terrain', 'hybrid', 'roadmap'],
     supportedLayers3D: [],
     Component: ArcGisFlightMap
+  },
+  amap: {
+    id: 'amap',
+    labelKey: 'mapProviders.amap.label',
+    descriptionKey: 'mapProviders.amap.description',
+    requiresApiKey: true,
+    supports3D: true,
+    supportedLayers2D: ['satellite', 'hybrid', 'roadmap'],
+    supportedLayers3D: ['satellite', 'hybrid', 'roadmap'],
+    Component: AmapFlightMap
   }
 }
 
 export const MAP_PROVIDER_LIST: MapProviderDefinition[] = [
   MAP_PROVIDERS.osm,
+  MAP_PROVIDERS.amap,
   MAP_PROVIDERS.arcgis,
   MAP_PROVIDERS.google
 ]

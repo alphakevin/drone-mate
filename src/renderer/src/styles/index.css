@@ -38,3 +38,22 @@
   background: rgba(15, 23, 36, 0.82);
   backdrop-filter: blur(10px);
 }
+
+/* Override AMap's default white tile-grid container background */
+.amap-2d-bg.amap-container {
+  background-color: #0d1420 !important;
+  background-image: none !important;
+}
+
+.amap-3d-sky.amap-container {
+  background-color: #6b9fe0 !important;
+  background-image: linear-gradient(
+    180deg,
+    #4e85d3 0%,
+    #77a7e2 18%,
+    #b1cfed 34%,
+    #dbe8f5 46%,
+    #e8eff5 54%,
+    #0d1420 75%
+  ) !important;
+}

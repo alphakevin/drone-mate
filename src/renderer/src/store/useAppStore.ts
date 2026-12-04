@@ -61,6 +61,8 @@ interface AppState {
   settings: AppSettings | null
   googleMapsKey: string
   arcGisKey: string
+  amapKey: string
+  amapSecurityCode: string
   bundles: MediaBundle[]
   pois: PoiCluster[]
   tree: FolderTreeNode[]
@@ -162,6 +164,7 @@ interface AppState {
   renameLibraryRoot: (rootId: string, newLabel: string) => Promise<void>
   saveGoogleMapsKey: (key: string) => Promise<void>
   saveArcGisKey: (key: string) => Promise<void>
+  saveAmapCredentials: (key: string, securityJsCode: string) => Promise<void>
   showToast: (msg: string, variant?: 'info' | 'warning') => void
   applyFolderRefresh: (snapshot: {
     folderPath: string
@@ -180,6 +183,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   settings: null,
   googleMapsKey: '',
   arcGisKey: '',
+  amapKey: '',
+  amapSecurityCode: '',
   bundles: [],
   pois: [],
   tree: [],
@@ -293,11 +298,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   bootstrap: async () => {
-    const [mediaBaseUrl, settings, googleMapsKey, arcGisKey, cat, drives] = await Promise.all([
+    const [mediaBaseUrl, settings, googleMapsKey, arcGisKey, amapCreds, cat, drives] = await Promise.all([
       window.droneMate.getMediaBaseUrl(),
       window.droneMate.getSettings(),
       window.droneMate.getGoogleMapsKey(),
       window.droneMate.getArcGisKey(),
+      window.droneMate.getAmapCredentials(),
       window.droneMate.getCatalog(),
       window.droneMate.listDrives()
     ])
@@ -338,6 +344,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       settings: mergedSettings,
       googleMapsKey,
       arcGisKey,
+      amapKey: amapCreds.key,
+      amapSecurityCode: amapCreds.securityJsCode,
       bundles: cat.bundles,
       pois: cat.pois,
       tree: cat.tree,
@@ -773,6 +781,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     const freshKey = await window.droneMate.getArcGisKey()
     set({ settings: updated, arcGisKey: freshKey })
     get().showToast('ArcGIS API key saved securely (OS safeStorage)')
+  },
+
+  saveAmapCredentials: async (key, securityJsCode) => {
+    const updated = await window.droneMate.setAmapCredentials(key, securityJsCode)
+    const fresh = await window.droneMate.getAmapCredentials()
+    set({ settings: updated, amapKey: fresh.key, amapSecurityCode: fresh.securityJsCode })
+    get().showToast('AMap credentials saved securely (OS safeStorage)')
   },
 
   renameLibraryRoot: async (rootId, newLabel) => {

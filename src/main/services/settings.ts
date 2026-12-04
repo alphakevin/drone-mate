@@ -28,6 +28,8 @@ interface StoredConfig {
   mapProvider?: MapProviderId
   encryptedGoogleMapsKey?: string
   encryptedArcGisKey?: string
+  encryptedAmapKey?: string
+  encryptedAmapSecurityCode?: string
 }
 
 const DEFAULT_SAMPLE_DIR = 'D:\\Media\\DJI Mavic 4 Pro'
@@ -37,6 +39,8 @@ export class SettingsService {
   private config: StoredConfig
   private envKey: string = ''
   private envArcGisKey: string = ''
+  private envAmapKey: string = ''
+  private envAmapSecurityCode: string = ''
 
   constructor() {
     this.configPath = path.join(app.getPath('userData'), 'config.json')
@@ -55,18 +59,37 @@ export class SettingsService {
         const parsed = dotenv.parse(fs.readFileSync(file))
         const key = (parsed.VITE_GOOGLE_MAPS_API_KEY || parsed.GOOGLE_MAPS_API_KEY || '').trim()
         const arcKey = (parsed.VITE_ARCGIS_API_KEY || parsed.ARCGIS_API_KEY || '').trim()
+        const amapKey = (parsed.VITE_AMAP_API_KEY || parsed.AMAP_API_KEY || '').trim()
+        const amapSec = (parsed.VITE_AMAP_SECURITY_JS_CODE || parsed.AMAP_SECURITY_JS_CODE || '').trim()
         if (arcKey && !this.envArcGisKey) {
           this.envArcGisKey = arcKey
         }
-        if (key) {
+        if (amapKey && !this.envAmapKey) {
+          this.envAmapKey = amapKey
+        }
+        if (amapSec && !this.envAmapSecurityCode) {
+          this.envAmapSecurityCode = amapSec
+        }
+        if (key && !this.envKey) {
           this.envKey = key
-          return
         }
       }
     }
-    this.envKey = (process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '').trim()
+    if (!this.envKey) {
+      this.envKey = (process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '').trim()
+    }
     if (!this.envArcGisKey) {
       this.envArcGisKey = (process.env.VITE_ARCGIS_API_KEY || process.env.ARCGIS_API_KEY || '').trim()
+    }
+    if (!this.envAmapKey) {
+      this.envAmapKey = (process.env.VITE_AMAP_API_KEY || process.env.AMAP_API_KEY || '').trim()
+    }
+    if (!this.envAmapSecurityCode) {
+      this.envAmapSecurityCode = (
+        process.env.VITE_AMAP_SECURITY_JS_CODE ||
+        process.env.AMAP_SECURITY_JS_CODE ||
+        ''
+      ).trim()
     }
   }
 
@@ -178,6 +201,59 @@ export class SettingsService {
     this.saveConfig()
   }
 
+  public getAmapCredentials(): { key: string; securityJsCode: string } {
+    let key = this.envAmapKey
+    if (this.config.encryptedAmapKey) {
+      try {
+        if (safeStorage.isEncryptionAvailable()) {
+          const buf = Buffer.from(this.config.encryptedAmapKey, 'base64')
+          const decrypted = safeStorage.decryptString(buf).trim()
+          if (decrypted) key = decrypted
+        }
+      } catch {
+        // Fallback to env key
+      }
+    }
+
+    let securityJsCode = this.envAmapSecurityCode
+    if (this.config.encryptedAmapSecurityCode) {
+      try {
+        if (safeStorage.isEncryptionAvailable()) {
+          const buf = Buffer.from(this.config.encryptedAmapSecurityCode, 'base64')
+          const decrypted = safeStorage.decryptString(buf).trim()
+          if (decrypted) securityJsCode = decrypted
+        }
+      } catch {
+        // Fallback to env security code
+      }
+    }
+
+    return { key, securityJsCode }
+  }
+
+  public setAmapCredentials(rawKey: string, rawSecurityJsCode: string): void {
+    const cleanedKey = rawKey.trim()
+    const cleanedSec = rawSecurityJsCode.trim()
+    if (cleanedKey) {
+      if (safeStorage.isEncryptionAvailable()) {
+        this.config.encryptedAmapKey = safeStorage.encryptString(cleanedKey).toString('base64')
+      }
+    } else if (rawKey === '') {
+      // Only clear if explicitly passed empty while both are empty
+      if (!cleanedSec) {
+        delete this.config.encryptedAmapKey
+      }
+    }
+    if (cleanedSec) {
+      if (safeStorage.isEncryptionAvailable()) {
+        this.config.encryptedAmapSecurityCode = safeStorage.encryptString(cleanedSec).toString('base64')
+      }
+    } else if (rawSecurityJsCode === '' && !cleanedKey) {
+      delete this.config.encryptedAmapSecurityCode
+    }
+    this.saveConfig()
+  }
+
   public getSettings(): AppSettings {
     const hasSettingsKey = Boolean(this.config.encryptedGoogleMapsKey)
     const hasEnvKey = Boolean(this.envKey)
@@ -191,6 +267,20 @@ export class SettingsService {
     const arcGisKeySource: AppSettings['arcGisKeySource'] = hasArcSettingsKey
       ? 'settings'
       : hasArcEnvKey
+        ? 'env'
+        : 'none'
+    const hasAmapSettingsKey = Boolean(this.config.encryptedAmapKey)
+    const hasAmapEnvKey = Boolean(this.envAmapKey)
+    const amapKeySource: AppSettings['amapKeySource'] = hasAmapSettingsKey
+      ? 'settings'
+      : hasAmapEnvKey
+        ? 'env'
+        : 'none'
+    const hasAmapSettingsSec = Boolean(this.config.encryptedAmapSecurityCode)
+    const hasAmapEnvSec = Boolean(this.envAmapSecurityCode)
+    const amapSecurityCodeSource: AppSettings['amapSecurityCodeSource'] = hasAmapSettingsSec
+      ? 'settings'
+      : hasAmapEnvSec
         ? 'env'
         : 'none'
     const defaultProvider: MapProviderId = hasSettingsKey || hasEnvKey ? 'google' : 'osm'
@@ -212,12 +302,28 @@ export class SettingsService {
       hasGoogleMapsKey: hasSettingsKey || hasEnvKey,
       googleMapsKeySource: keySource,
       hasArcGisKey: hasArcSettingsKey || hasArcEnvKey,
-      arcGisKeySource
+      arcGisKeySource,
+      hasAmapKey: hasAmapSettingsKey || hasAmapEnvKey,
+      amapKeySource,
+      hasAmapSecurityCode: hasAmapSettingsSec || hasAmapEnvSec,
+      amapSecurityCodeSource
     }
   }
 
   public updateSettings(
-    patch: Partial<Omit<AppSettings, 'hasGoogleMapsKey' | 'googleMapsKeySource' | 'hasArcGisKey' | 'arcGisKeySource'>>
+    patch: Partial<
+      Omit<
+        AppSettings,
+        | 'hasGoogleMapsKey'
+        | 'googleMapsKeySource'
+        | 'hasArcGisKey'
+        | 'arcGisKeySource'
+        | 'hasAmapKey'
+        | 'amapKeySource'
+        | 'hasAmapSecurityCode'
+        | 'amapSecurityCodeSource'
+      >
+    >
   ): AppSettings {
     this.config = {
       ...this.config,

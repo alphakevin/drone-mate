@@ -14,10 +14,8 @@ import type { MapProviderDefinition } from './types'
 export const MAP_PROVIDERS: Record<MapProviderId, MapProviderDefinition> = {
   osm: {
     id: 'osm',
-    label: 'OpenStreetMap (OpenFreeMap)',
-    labelZh: 'OpenStreetMap（开源免 Key）',
-    description: 'Keyless OpenStreetMap vector street map with 3D buildings.',
-    descriptionZh: '免 Key 开源 OpenStreetMap 矢量街道地图与 3D 建筑。',
+    labelKey: 'mapProviders.osm.label',
+    descriptionKey: 'mapProviders.osm.description',
     requiresApiKey: false,
     supports3D: true,
     supportedLayers2D: ['roadmap'],
@@ -26,10 +24,8 @@ export const MAP_PROVIDERS: Record<MapProviderId, MapProviderDefinition> = {
   },
   google: {
     id: 'google',
-    label: 'Google Maps (BYOK)',
-    labelZh: 'Google 地图（自带 Key）',
-    description: 'Photorealistic 3D tiles & Google Satellite imagery using your own API key.',
-    descriptionZh: '使用您自己的 API Key 加载 Google 高清卫星图与写实 3D 地形建筑。',
+    labelKey: 'mapProviders.google.label',
+    descriptionKey: 'mapProviders.google.description',
     requiresApiKey: true,
     supports3D: true,
     supportedLayers2D: ['satellite', 'terrain', 'hybrid'],
@@ -38,10 +34,8 @@ export const MAP_PROVIDERS: Record<MapProviderId, MapProviderDefinition> = {
   },
   arcgis: {
     id: 'arcgis',
-    label: 'ArcGIS Online (BYOK)',
-    labelZh: 'ArcGIS Online（自带 Key）',
-    description: '2D Esri World Imagery, Topo, Hybrid & Streets using your ArcGIS API key.',
-    descriptionZh: '使用您自己的 ArcGIS API Key 加载高清 Esri 卫星影像、地形图、混合图与街道图。',
+    labelKey: 'mapProviders.arcgis.label',
+    descriptionKey: 'mapProviders.arcgis.description',
     requiresApiKey: true,
     supports3D: false,
     supportedLayers2D: ['satellite', 'terrain', 'hybrid', 'roadmap'],

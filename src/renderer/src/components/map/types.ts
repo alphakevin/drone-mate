@@ -1,4 +1,5 @@
 import type React from 'react'
+import type { TranslationKey } from '@shared/i18n'
 import type { MapLayerType, MapProviderId, MediaBundle, PoiCluster } from '@shared/types'
 
 /**
@@ -14,10 +15,8 @@ export interface FlightMapProps {
  */
 export interface MapProviderDefinition {
   id: MapProviderId
-  label: string
-  labelZh: string
-  description: string
-  descriptionZh: string
+  labelKey: TranslationKey
+  descriptionKey: TranslationKey
   requiresApiKey: boolean
   supports3D: boolean
   supportedLayers2D: MapLayerType[]

@@ -595,17 +595,17 @@ export const GoogleFlightMap: React.FC<FlightMapProps> = ({ visibleBundles, acti
           {authError ? <AlertTriangle className="w-6 h-6" /> : <KeyRound className="w-6 h-6" />}
         </div>
         <h3 className="text-sm font-semibold text-slate-100">
-          {authError ? t(lang, 'googleMapsErrorTitle') : t(lang, 'noApiKeyTitle')}
+          {authError ? t(lang, 'mapProviders.google.errorTitle') : t(lang, 'mapProviders.google.noKeyTitle')}
         </h3>
         <p className="text-xs text-slate-400 max-w-md leading-relaxed">
-          {authError ? t(lang, 'googleMapsErrorDesc') : t(lang, 'noApiKeyDesc')}
+          {authError ? t(lang, 'mapProviders.google.errorDesc') : t(lang, 'mapProviders.google.noKeyDesc')}
         </p>
         <button
           onClick={() => setSettingsOpen(true)}
           className="mt-1 px-4 py-2 rounded-lg bg-sky-500 text-slate-950 text-xs font-semibold hover:bg-sky-400 transition flex items-center gap-1.5"
         >
           <Settings className="w-3.5 h-3.5" />
-          <span>{t(lang, 'openSettingsSwitchProvider')}</span>
+          <span>{t(lang, 'mapProviders.openSettingsSwitchProvider')}</span>
         </button>
       </div>
     )

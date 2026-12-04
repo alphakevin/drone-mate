@@ -1,6 +1,7 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { FolderPlus, Globe2, KeyRound, ShieldCheck, Trash2, X } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
+import { t } from '../i18n'
 import { formatVirtualTagDisplay, getVirtualTagGroupMeta } from '../utils/format'
 import { MAP_PROVIDER_LIST } from './map/registry'
 import type { DateFormatStyle, ImportPolicy, OrganizationMode, VirtualTagGroupBy } from '@shared/types'
@@ -20,6 +21,19 @@ export const SettingsModal: React.FC = () => {
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [arcGisKeyInput, setArcGisKeyInput] = useState('')
   const [addingRoot, setAddingRoot] = useState(false)
+
+  useEffect(() => {
+    if (!settingsOpen) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        setSettingsOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [settingsOpen, setSettingsOpen])
 
   if (!settingsOpen || !settings) return null
 
@@ -63,8 +77,14 @@ export const SettingsModal: React.FC = () => {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm">
-      <div className="w-full max-w-xl bg-[#101826] border border-slate-700 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm"
+      onClick={() => setSettingsOpen(false)}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-xl bg-[#101826] border border-slate-700 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
+      >
         <div className="px-5 py-4 border-b border-slate-800 bg-[#0d1420] flex items-center justify-between">
           <h2 className="text-sm font-semibold text-white">Drone Mate Settings</h2>
           <button
@@ -80,7 +100,7 @@ export const SettingsModal: React.FC = () => {
           <div className="space-y-2">
             <span className="font-semibold text-slate-200 flex items-center gap-1.5">
               <Globe2 className="w-4 h-4 text-sky-400" />
-              <span>{settings.language === 'zh' ? '地图数据源' : 'Map Provider'}</span>
+              <span>{t(settings.language, 'mapProviders.sectionTitle')}</span>
             </span>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {MAP_PROVIDER_LIST.map((provider) => {
@@ -98,7 +118,7 @@ export const SettingsModal: React.FC = () => {
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-slate-100">
-                        {settings.language === 'zh' ? provider.labelZh : provider.label}
+                        {t(settings.language, provider.labelKey)}
                       </span>
                       <span
                         className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
@@ -107,17 +127,14 @@ export const SettingsModal: React.FC = () => {
                             : 'bg-emerald-500/15 text-emerald-300'
                         }`}
                       >
-                        {provider.requiresApiKey
-                          ? settings.language === 'zh'
-                            ? '需要 Key'
-                            : 'BYOK'
-                          : settings.language === 'zh'
-                            ? '免 Key'
-                            : 'Keyless'}
+                        {t(
+                          settings.language,
+                          provider.requiresApiKey ? 'mapProviders.requiresKeyBadge' : 'mapProviders.keylessBadge'
+                        )}
                       </span>
                     </div>
                     <p className="mt-1 text-[11px] text-slate-400 leading-snug">
-                      {settings.language === 'zh' ? provider.descriptionZh : provider.description}
+                      {t(settings.language, provider.descriptionKey)}
                     </p>
                   </button>
                 )

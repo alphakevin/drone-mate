@@ -75,6 +75,7 @@ interface AppState {
   ingestModalOpen: boolean
   ingestDrivePath: string | null
   settingsOpen: boolean
+  shortcutsModalOpen: boolean
   editingTagPoiKey: string | null
   fullscreenBundleId: string | null
   fullscreenPlaylistIds: string[]
@@ -149,6 +150,7 @@ interface AppState {
   openIngestModal: (drivePath?: string | null) => void
   closeIngestModal: () => void
   setSettingsOpen: (open: boolean) => void
+  setShortcutsModalOpen: (open: boolean) => void
   openEditTagModal: (poiKey: string) => void
   closeEditTagModal: () => void
   saveVirtualTag: (poiKey: string, tagName: string, dateKey: string) => Promise<void>
@@ -191,6 +193,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   ingestModalOpen: false,
   ingestDrivePath: null,
   settingsOpen: false,
+  shortcutsModalOpen: false,
   editingTagPoiKey: null,
   fullscreenBundleId: null,
   fullscreenPlaylistIds: [],
@@ -631,6 +634,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ingestDrivePath: null
     }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setShortcutsModalOpen: (shortcutsModalOpen) => set({ shortcutsModalOpen }),
   openEditTagModal: (editingTagPoiKey) => set({ editingTagPoiKey }),
   closeEditTagModal: () => set({ editingTagPoiKey: null }),
   saveVirtualTag: async (poiKey, tagName, dateKey) => {

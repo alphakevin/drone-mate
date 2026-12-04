@@ -26,6 +26,13 @@ import {
   sampleTrackAtTime,
   sampleTrackSpeedAtTime
 } from '../utils/format'
+import {
+  hasNonShiftModifier,
+  isMacPlatform,
+  isRevealShortcut,
+  isTextInputTarget,
+  withShortcutHint
+} from '../utils/shortcuts'
 
 export const FullscreenPlayer: React.FC = () => {
   const {
@@ -144,42 +151,170 @@ export const FullscreenPlayer: React.FC = () => {
     }
   }, [bundle?.id])
 
-  // Keyboard shortcuts: Esc, Space, Left/Right, H (HUD), S (Star)
+  // Keyboard shortcuts: Esc/F, Space/K, ←/→ seek, Shift+←/→ prev/next, J/L, ,/., 0-9, [/]/\, M, ↑/↓, Q, +/-/0 zoom, H, P, G, Reveal
   useEffect(() => {
     if (!fullscreenBundleId || !bundle) return
     const onKey = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented) return
+      const state = useAppStore.getState()
+      if (
+        state.settingsOpen ||
+        state.ingestModalOpen ||
+        Boolean(state.editingTagPoiKey) ||
+        state.shortcutsModalOpen
+      ) {
+        return
+      }
+      if (isTextInputTarget(e.target)) return
+
+      // Reveal in Finder / Explorer (⌥⌘R / Shift+Alt+R)
+      if (isRevealShortcut(e)) {
+        e.preventDefault()
+        void window.droneMate.revealInExplorer(bundle.masterPath)
+        return
+      }
+
+      if (hasNonShiftModifier(e)) return
+
+      const isVid = bundle.kind === 'video'
+      const v = videoRef.current
+      const maxDur = v && Number.isFinite(v.duration) && v.duration > 0 ? v.duration : duration || 9999
+
       if (e.key === 'Escape') {
         e.preventDefault()
         handleClose()
-      } else if (e.key === ' ' && bundle.kind === 'video') {
+        return
+      }
+
+      // Shift + Left / Right -> Previous / Next media (works for both video & photo)
+      if (e.shiftKey && e.key === 'ArrowLeft') {
         e.preventDefault()
-        const v = videoRef.current
-        if (!v) return
-        if (v.paused) void v.play()
-        else v.pause()
+        goPrev()
+        return
+      }
+      if (e.shiftKey && e.key === 'ArrowRight') {
+        e.preventDefault()
+        goNext()
+        return
+      }
+
+      // Photo zoom in with '+' (which requires Shift on most keyboards)
+      if (!isVid && (e.key === '+' || e.key === '=')) {
+        e.preventDefault()
+        setZoom((z) => Math.min(4, Number((z + 0.5).toFixed(1))))
+        return
+      }
+
+      if (e.shiftKey) return
+
+      const lower = e.key.toLowerCase()
+
+      if (lower === 'f') {
+        e.preventDefault()
+        handleClose()
+      } else if ((e.key === ' ' || lower === 'k') && isVid) {
+        e.preventDefault()
+        void togglePlay()
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault()
-        if (e.shiftKey && bundle.kind === 'video' && videoRef.current) {
-          videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 5)
-        } else {
+        if (isVid && v) {
+          const next = Math.max(0, v.currentTime - 5)
+          v.currentTime = next
+          setTimeSec(next)
+        } else if (!isVid) {
           goPrev()
         }
       } else if (e.key === 'ArrowRight') {
         e.preventDefault()
-        if (e.shiftKey && bundle.kind === 'video' && videoRef.current) {
-          videoRef.current.currentTime = Math.min(duration || 9999, videoRef.current.currentTime + 5)
-        } else {
+        if (isVid && v) {
+          const next = Math.min(maxDur, v.currentTime + 5)
+          v.currentTime = next
+          setTimeSec(next)
+        } else if (!isVid) {
           goNext()
         }
-      } else if (e.key.toLowerCase() === 'h') {
-        setShowHud((v) => !v)
-      } else if (e.key.toLowerCase() === 's' || e.key.toLowerCase() === 'p') {
+      } else if (lower === 'j' && isVid && v) {
+        e.preventDefault()
+        const next = Math.max(0, v.currentTime - 5)
+        v.currentTime = next
+        setTimeSec(next)
+      } else if (lower === 'l' && isVid && v) {
+        e.preventDefault()
+        const next = Math.min(maxDur, v.currentTime + 5)
+        v.currentTime = next
+        setTimeSec(next)
+      } else if ((e.key === ',' || e.key === '.') && isVid && v) {
+        e.preventDefault()
+        if (!v.paused) {
+          v.pause()
+          setPlaying(false)
+        }
+        const delta = e.key === '.' ? 1 / 30 : -1 / 30
+        const next = Math.max(0, Math.min(maxDur, v.currentTime + delta))
+        v.currentTime = next
+        setTimeSec(next)
+      } else if (/^[0-9]$/.test(e.key)) {
+        if (isVid && v && Number.isFinite(maxDur) && maxDur > 0 && maxDur < 9999) {
+          e.preventDefault()
+          const next = (Number(e.key) / 10) * maxDur
+          v.currentTime = next
+          setTimeSec(next)
+        } else if (!isVid && e.key === '0') {
+          e.preventDefault()
+          setZoom(1)
+          setPan({ x: 0, y: 0 })
+        }
+      } else if ((e.key === '[' || e.key === ']' || e.key === '\\') && isVid) {
+        e.preventDefault()
+        const rates = [0.5, 1, 1.5, 2]
+        let nextRate = 1
+        if (e.key === '[') {
+          const idx = rates.indexOf(speed)
+          nextRate = rates[Math.max(0, (idx < 0 ? 1 : idx) - 1)]
+        } else if (e.key === ']') {
+          const idx = rates.indexOf(speed)
+          nextRate = rates[Math.min(rates.length - 1, (idx < 0 ? 1 : idx) + 1)]
+        }
+        setSpeed(nextRate)
+        if (v) v.playbackRate = nextRate
+      } else if (lower === 'm' && isVid) {
+        e.preventDefault()
+        setMuted((m) => {
+          if (v) v.muted = !m
+          return !m
+        })
+      } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && isVid && v) {
+        e.preventDefault()
+        const nextVol = Math.max(0, Math.min(1, Number((v.volume + (e.key === 'ArrowUp' ? 0.1 : -0.1)).toFixed(2))))
+        v.volume = nextVol
+        if (nextVol > 0 && muted) {
+          v.muted = false
+          setMuted(false)
+        }
+      } else if (lower === 'q' && isVid && Boolean(bundle.proxyPath) && bundle.proxyPath !== bundle.masterPath) {
+        e.preventDefault()
+        switchVideoSource(!useMaster)
+      } else if (!isVid && e.key === '-') {
+        e.preventDefault()
+        setZoom((z) => {
+          const next = Math.max(1, Number((z - 0.5).toFixed(1)))
+          if (next === 1) setPan({ x: 0, y: 0 })
+          return next
+        })
+      } else if (lower === 'h') {
+        e.preventDefault()
+        setShowHud((prev) => !prev)
+      } else if (lower === 'p') {
+        e.preventDefault()
         void toggleStar(bundle.id)
+      } else if (lower === 'g' && bundle.lat != null) {
+        e.preventDefault()
+        handleLocateOnMap()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [fullscreenBundleId, bundle, currentIdx, fullscreenPlaylistIds, duration])
+  }, [fullscreenBundleId, bundle, currentIdx, fullscreenPlaylistIds, duration, speed, muted, useMaster, timeSec, playing])
 
   const track = useMemo(() => (bundle ? tracks[bundle.id] || [] : []), [bundle?.id, tracks])
   const trackSpeeds = useMemo(() => computeTrackSpeeds(track), [track])
@@ -269,7 +404,11 @@ export const FullscreenPlayer: React.FC = () => {
             <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 font-mono text-[11px]">
               <button
                 onClick={() => switchVideoSource(false)}
-                title={useMaster ? 'Switch to fast 720p .LRF proxy' : 'Active: Fast 720p .LRF proxy'}
+                title={withShortcutHint(
+                  t(lang, useMaster ? 'player.proxySwitchTip' : 'player.proxyActiveTip'),
+                  'fs-source',
+                  lang
+                )}
                 className={`px-2.5 py-1 rounded-md transition ${
                   !useMaster
                     ? 'bg-emerald-500 text-slate-950 font-semibold shadow-sm'
@@ -280,7 +419,11 @@ export const FullscreenPlayer: React.FC = () => {
               </button>
               <button
                 onClick={() => switchVideoSource(true)}
-                title={useMaster ? 'Active: Full-resolution .MP4 master' : 'Switch to full-resolution .MP4 master'}
+                title={withShortcutHint(
+                  t(lang, useMaster ? 'player.masterActiveTip' : 'player.masterSwitchTip'),
+                  'fs-source',
+                  lang
+                )}
                 className={`px-2.5 py-1 rounded-md transition ${
                   useMaster
                     ? 'bg-amber-400 text-slate-950 font-semibold shadow-sm'
@@ -297,7 +440,7 @@ export const FullscreenPlayer: React.FC = () => {
               <button
                 onClick={() => setZoom((z) => Math.max(1, Number((z - 0.5).toFixed(1))))}
                 className="p-1 text-slate-300 hover:text-white"
-                title="Zoom out"
+                title={`${t(lang, 'player.zoomOut')} (-)`}
               >
                 <ZoomOut className="w-3.5 h-3.5" />
               </button>
@@ -305,7 +448,7 @@ export const FullscreenPlayer: React.FC = () => {
               <button
                 onClick={() => setZoom((z) => Math.min(4, Number((z + 0.5).toFixed(1))))}
                 className="p-1 text-slate-300 hover:text-white"
-                title="Zoom in"
+                title={`${t(lang, 'player.zoomIn')} (+)`}
               >
                 <ZoomIn className="w-3.5 h-3.5" />
               </button>
@@ -316,7 +459,7 @@ export const FullscreenPlayer: React.FC = () => {
                     setPan({ x: 0, y: 0 })
                   }}
                   className="p-1 text-slate-300 hover:text-white"
-                  title="Reset zoom"
+                  title={`${t(lang, 'player.resetZoom')} (0)`}
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                 </button>
@@ -327,7 +470,7 @@ export const FullscreenPlayer: React.FC = () => {
           <button
             onClick={() => void toggleStar(bundle.id)}
             className="h-8 px-2.5 rounded-md border border-slate-700 bg-slate-900/90 hover:border-amber-400 text-slate-200 flex items-center gap-1"
-            title="Pick / Star (P)"
+            title={withShortcutHint(t(lang, 'player.pickStar'), 'fs-star', lang)}
           >
             <Star className={`w-3.5 h-3.5 ${bundle.starred ? 'fill-amber-400 text-amber-400' : ''}`} />
           </button>
@@ -335,7 +478,7 @@ export const FullscreenPlayer: React.FC = () => {
           <button
             onClick={() => setShowHud((v) => !v)}
             className="h-8 px-2.5 rounded-md border border-slate-700 bg-slate-900/90 hover:border-sky-400 text-slate-200 flex items-center gap-1"
-            title="Toggle Telemetry HUD (H)"
+            title={withShortcutHint(t(lang, 'player.toggleHud'), 'fs-hud', lang)}
           >
             {showHud ? <Eye className="w-3.5 h-3.5 text-sky-400" /> : <EyeOff className="w-3.5 h-3.5 text-slate-400" />}
             <span className="hidden sm:inline">HUD</span>
@@ -344,17 +487,18 @@ export const FullscreenPlayer: React.FC = () => {
           {bundle.lat != null && (
             <button
               onClick={handleLocateOnMap}
+              title={withShortcutHint(t(lang, 'browse.locateOnMap'), 'fs-locate-map', lang)}
               className="h-8 px-2.5 rounded-md bg-sky-500/20 border border-sky-500/40 hover:bg-sky-500/30 text-sky-300 flex items-center gap-1"
             >
               <MapPin className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{t(lang, 'locateOnMap')}</span>
+              <span className="hidden sm:inline">{t(lang, 'browse.locateOnMap')}</span>
             </button>
           )}
 
           <button
             onClick={() => void window.droneMate.revealInExplorer(bundle.masterPath)}
             className="h-8 w-8 rounded-md border border-slate-700 bg-slate-900/90 hover:border-slate-500 text-slate-300 flex items-center justify-center"
-            title={revealInOsLabel(lang)}
+            title={withShortcutHint(revealInOsLabel(lang), 'reveal-in-os', lang)}
           >
             <ExternalLink className="w-3.5 h-3.5" />
           </button>
@@ -362,7 +506,7 @@ export const FullscreenPlayer: React.FC = () => {
           <button
             onClick={handleClose}
             className="h-8 w-8 rounded-md border border-slate-700 bg-slate-900/90 hover:border-rose-400 hover:text-rose-300 text-slate-200 flex items-center justify-center"
-            title="Close (Esc)"
+            title={withShortcutHint(t(lang, 'common.close'), 'fs-close', lang)}
           >
             <X className="w-4 h-4" />
           </button>
@@ -484,7 +628,7 @@ export const FullscreenPlayer: React.FC = () => {
           <button
             onClick={goPrev}
             className="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/50 backdrop-blur-md border border-white/15 hover:bg-black/65 hover:border-sky-400 text-white flex items-center justify-center transition z-20"
-            title="Previous (←)"
+            title={`${t(lang, 'player.previous')} (${isMacPlatform() ? '⇧←' : 'Shift+←'})`}
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
@@ -493,7 +637,7 @@ export const FullscreenPlayer: React.FC = () => {
           <button
             onClick={goNext}
             className="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/50 backdrop-blur-md border border-white/15 hover:bg-black/65 hover:border-sky-400 text-white flex items-center justify-center transition z-20"
-            title="Next (→)"
+            title={`${t(lang, 'player.next')} (${isMacPlatform() ? '⇧→' : 'Shift+→'})`}
           >
             <ChevronRight className="w-5 h-5" />
           </button>
@@ -550,7 +694,7 @@ export const FullscreenPlayer: React.FC = () => {
           <button
             onClick={() => void togglePlay()}
             className="w-8 h-8 rounded-lg bg-sky-500 text-slate-950 hover:bg-sky-400 flex items-center justify-center shrink-0"
-            title="Play / Pause (Space)"
+            title={withShortcutHint(t(lang, 'player.playPause'), 'fs-play-pause', lang)}
           >
             {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-slate-950 ml-0.5" />}
           </button>
@@ -580,7 +724,7 @@ export const FullscreenPlayer: React.FC = () => {
           <button
             onClick={cycleSpeed}
             className="px-2 py-1 rounded border border-slate-700 bg-slate-900 hover:border-sky-400 font-mono text-xs text-slate-200 w-12 text-center"
-            title="Playback speed"
+            title={withShortcutHint(t(lang, 'player.playbackSpeed'), 'fs-speed', lang)}
           >
             {speed}x
           </button>
@@ -593,7 +737,7 @@ export const FullscreenPlayer: React.FC = () => {
               })
             }}
             className="p-1.5 rounded border border-slate-700 bg-slate-900 hover:border-slate-500 text-slate-200"
-            title="Mute / Unmute"
+            title={withShortcutHint(t(lang, 'player.muteUnmute'), 'fs-mute', lang)}
           >
             {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
           </button>

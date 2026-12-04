@@ -4,6 +4,7 @@ import { useAppStore } from '../store/useAppStore'
 import { revealInOsLabel, t } from '../i18n'
 import { formatTimecode, mediaUrl, sampleTrackAtTime } from '../utils/format'
 import { updatePlaybackClock } from '../utils/playbackClock'
+import { hasNonShiftModifier, isTextInputTarget, withShortcutHint } from '../utils/shortcuts'
 import type { MediaBundle, TelemetryPoint } from '@shared/types'
 
 interface Props {
@@ -174,6 +175,52 @@ export const VideoHudPlayer: React.FC<Props> = ({ bundle, track, playlistIds }) 
       }
     }
   }, [bundle?.id])
+
+  // Embedded player keyboard shortcuts in Map View: Space/K (play/pause), J/L (seek -/+5s), F/Enter (fullscreen)
+  useEffect(() => {
+    if (!bundle) return
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented) return
+      const state = useAppStore.getState()
+      if (state.mainView !== 'map') return
+      if (
+        state.fullscreenBundleId ||
+        state.settingsOpen ||
+        state.ingestModalOpen ||
+        Boolean(state.editingTagPoiKey) ||
+        state.shortcutsModalOpen
+      ) {
+        return
+      }
+      if (isTextInputTarget(e.target) || hasNonShiftModifier(e) || e.shiftKey) return
+
+      const lower = e.key.toLowerCase()
+      if ((e.key === ' ' || lower === 'k') && isVideo) {
+        e.preventDefault()
+        void togglePlay(false)
+      } else if (lower === 'j' && isVideo && videoRef.current) {
+        e.preventDefault()
+        const next = Math.max(0, videoRef.current.currentTime - 5)
+        videoRef.current.currentTime = next
+        setCurrentTimeSec(next)
+        updatePlaybackClock({ bundleId: bundle.id, timeSec: next })
+      } else if (lower === 'l' && isVideo && videoRef.current) {
+        e.preventDefault()
+        const maxDur = Number.isFinite(videoRef.current.duration) && videoRef.current.duration > 0
+          ? videoRef.current.duration
+          : duration || 9999
+        const next = Math.min(maxDur, videoRef.current.currentTime + 5)
+        videoRef.current.currentTime = next
+        setCurrentTimeSec(next)
+        updatePlaybackClock({ bundleId: bundle.id, timeSec: next })
+      } else if (lower === 'f' || e.key === 'Enter') {
+        e.preventDefault()
+        handleOpenFullscreen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [bundle, isVideo, duration, playlistIds, currentTimeSec])
 
   if (!bundle) {
     return (
@@ -376,7 +423,7 @@ export const VideoHudPlayer: React.FC<Props> = ({ bundle, track, playlistIds }) 
               e.stopPropagation()
               handleOpenFullscreen(false)
             }}
-            title="Full-screen player (or double-click)"
+            title={withShortcutHint(t(lang, 'player.fullscreenPlayer'), 'map-fullscreen', lang)}
             className="hud-glass border border-slate-700/80 hover:border-sky-400 p-1 rounded text-slate-200 hover:text-sky-300 transition"
           >
             <Maximize2 className="w-3.5 h-3.5" />
@@ -415,6 +462,7 @@ export const VideoHudPlayer: React.FC<Props> = ({ bundle, track, playlistIds }) 
         <div className="flex items-center gap-2">
           <button
             onClick={() => void togglePlay()}
+            title={withShortcutHint(t(lang, 'player.playPause'), 'map-play-pause', lang)}
             className="w-7 h-7 rounded-md bg-sky-500 text-slate-950 flex items-center justify-center hover:bg-sky-400 shrink-0"
           >
             {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-slate-950 ml-0.5" />}
@@ -453,24 +501,26 @@ export const VideoHudPlayer: React.FC<Props> = ({ bundle, track, playlistIds }) 
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             onClick={() => void toggleStar(bundle.id)}
+            title={withShortcutHint(t(lang, 'player.pickStar'), 'map-star', lang)}
             className="px-2 py-0.5 rounded border border-slate-700 bg-slate-900 hover:border-amber-400 flex items-center gap-1"
           >
             <Star className={`w-3 h-3 ${bundle.starred ? 'fill-amber-400 text-amber-400' : 'text-slate-400'}`} />
-            <span>{bundle.starred ? 'Pick' : 'Star'}</span>
+            <span>{bundle.starred ? t(lang, 'player.pick') : t(lang, 'player.star')}</span>
           </button>
           {track.length > 1 && (
             <button
               onClick={() => void handleExportGpx()}
+              title={withShortcutHint(t(lang, 'common.exportGpx'), 'map-export-gpx', lang)}
               className="px-2 py-0.5 rounded border border-slate-700 bg-slate-900 hover:border-sky-400 flex items-center gap-1"
             >
               <Download className="w-3 h-3" />
-              <span>{t(lang, 'exportGpx')}</span>
+              <span>{t(lang, 'common.exportGpx')}</span>
             </button>
           )}
           <button
             onClick={() => void window.droneMate.revealInExplorer(bundle.masterPath)}
             className="px-2 py-0.5 rounded border border-slate-700 bg-slate-900 hover:border-slate-500 flex items-center gap-1"
-            title={revealInOsLabel(lang)}
+            title={withShortcutHint(revealInOsLabel(lang), 'reveal-in-os', lang)}
           >
             <ExternalLink className="w-3 h-3" />
           </button>

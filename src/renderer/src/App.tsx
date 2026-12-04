@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Folder,
   HardDriveDownload,
+  Keyboard,
   Languages,
   Loader2,
   Map as MapIcon,
@@ -17,7 +18,16 @@ import { MapView } from './components/MapView'
 import { IngestModal } from './components/IngestModal'
 import { SettingsModal } from './components/SettingsModal'
 import { EditTagModal } from './components/EditTagModal'
+import { ShortcutsModal } from './components/ShortcutsModal'
 import { FullscreenPlayer } from './components/FullscreenPlayer'
+import {
+  hasNonShiftModifier,
+  isMacPlatform,
+  isRescanShortcut,
+  isTextInputTarget,
+  withShortcutHint
+} from './utils/shortcuts'
+import type { AppMenuAction } from '@shared/types'
 
 export const App: React.FC = () => {
   const {
@@ -31,6 +41,7 @@ export const App: React.FC = () => {
     setIngestDrivePath,
     openIngestModal,
     setSettingsOpen,
+    setShortcutsModalOpen,
     isScanning,
     scanProgress,
     setScanProgress,
@@ -45,6 +56,7 @@ export const App: React.FC = () => {
   } = useAppStore()
 
   const lang = settings?.language || 'en'
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
   // Lazy-mount MapView on first visit, then keep it mounted (hidden) so Google Maps
   // retains exact center, zoom, tiles, and avoids extra map load charges on tab switches!
   const [mapMounted, setMapMounted] = useState(false)
@@ -66,10 +78,108 @@ export const App: React.FC = () => {
       ? window.droneMate.onTagsUpdated((upd) => applyTagsUpdate(upd))
       : () => {}
     const unsubDetected = window.droneMate.onDriveDetected((drive) => {
-      showToast(`${t(lang, 'driveDetected')}: ${drive.deviceModel} (${drive.driveLetter})`)
+      showToast(`${t(lang, 'nav.driveDetected')}: ${drive.deviceModel} (${drive.driveLetter})`)
       setIngestDrivePath(drive.driveLetter)
     })
     const unsubChanged = window.droneMate.onDrivesChanged((drives) => setConnectedDrives(drives))
+
+    const runMenuAction = (action: AppMenuAction): void => {
+      const state = useAppStore.getState()
+      const currentLang = state.settings?.language || 'en'
+      switch (action) {
+        case 'view-browse':
+          if (state.fullscreenBundleId) state.closeFullscreen()
+          state.setSettingsOpen(false)
+          state.setShortcutsModalOpen(false)
+          state.setMainView('browse')
+          break
+        case 'view-map':
+          if (state.fullscreenBundleId) state.closeFullscreen()
+          state.setSettingsOpen(false)
+          state.setShortcutsModalOpen(false)
+          state.setMainView('map')
+          break
+        case 'focus-search':
+          if (state.fullscreenBundleId) state.closeFullscreen()
+          state.setSettingsOpen(false)
+          state.setShortcutsModalOpen(false)
+          if (state.mainView !== 'browse') state.setMainView('browse')
+          requestAnimationFrame(() => {
+            searchInputRef.current?.focus()
+            searchInputRef.current?.select()
+          })
+          break
+        case 'open-import':
+          state.setSettingsOpen(false)
+          state.setShortcutsModalOpen(false)
+          state.openIngestModal(state.connectedDrives[0]?.driveLetter ?? null)
+          break
+        case 'open-settings':
+          state.setShortcutsModalOpen(false)
+          state.setSettingsOpen(!state.settingsOpen)
+          break
+        case 'rescan-all':
+          if (!state.isScanning) void state.rescanAll()
+          break
+        case 'toggle-language':
+          void state.updateSettings({ language: currentLang === 'en' ? 'zh' : 'en' })
+          break
+        case 'open-shortcuts':
+          state.setShortcutsModalOpen(!state.shortcutsModalOpen)
+          break
+      }
+    }
+
+    const unsubMenu = window.droneMate.onMenuAction
+      ? window.droneMate.onMenuAction(runMenuAction)
+      : () => {}
+
+    const onGlobalKeyDown = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented) return
+      const state = useAppStore.getState()
+      const hasModalOpen =
+        state.settingsOpen ||
+        state.ingestModalOpen ||
+        Boolean(state.editingTagPoiKey) ||
+        state.shortcutsModalOpen
+
+      // Windows F5 Rescan (native menu handles Cmd/Ctrl+Shift+R)
+      if (!isMacPlatform() && e.key === 'F5' && isRescanShortcut(e)) {
+        e.preventDefault()
+        if (!state.isScanning) void state.rescanAll()
+        return
+      }
+
+      if (isTextInputTarget(e.target)) return
+
+      // `?` toggles Keyboard Shortcuts cheat sheet from anywhere (when no text input focused)
+      if (e.key === '?' && !hasNonShiftModifier(e)) {
+        e.preventDefault()
+        state.setShortcutsModalOpen(!state.shortcutsModalOpen)
+        return
+      }
+
+      if (hasModalOpen || state.fullscreenBundleId) return
+
+      // `/` focuses global search (when not in a modal/fullscreen/text input)
+      if (e.key === '/' && !hasNonShiftModifier(e) && !e.shiftKey) {
+        e.preventDefault()
+        if (state.mainView !== 'browse') state.setMainView('browse')
+        requestAnimationFrame(() => {
+          searchInputRef.current?.focus()
+          searchInputRef.current?.select()
+        })
+        return
+      }
+
+      // Esc clears active search query when nothing else is open
+      if (e.key === 'Escape' && state.searchQuery) {
+        e.preventDefault()
+        state.setSearchQuery('')
+      }
+    }
+
+    window.addEventListener('keydown', onGlobalKeyDown)
 
     return () => {
       unsubScan()
@@ -77,6 +187,8 @@ export const App: React.FC = () => {
       unsubTags()
       unsubDetected()
       unsubChanged()
+      unsubMenu()
+      window.removeEventListener('keydown', onGlobalKeyDown)
     }
   }, [])
 
@@ -102,21 +214,23 @@ export const App: React.FC = () => {
           <div className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-xs">
             <button
               onClick={() => setMainView('browse')}
+              title={withShortcutHint(t(lang, 'nav.browse'), 'view-browse', lang)}
               className={`px-3 py-1 rounded-md font-medium flex items-center gap-1.5 transition ${
                 mainView === 'browse' ? 'bg-sky-500 text-slate-950' : 'text-slate-400 hover:text-white'
               }`}
             >
               <Folder className="w-3.5 h-3.5" />
-              <span>{t(lang, 'browse')}</span>
+              <span>{t(lang, 'nav.browse')}</span>
             </button>
             <button
               onClick={() => setMainView('map')}
+              title={withShortcutHint(t(lang, 'nav.mapView'), 'view-map', lang)}
               className={`px-3 py-1 rounded-md font-medium flex items-center gap-1.5 transition ${
                 mainView === 'map' ? 'bg-sky-500 text-slate-950' : 'text-slate-400 hover:text-white'
               }`}
             >
               <MapIcon className="w-3.5 h-3.5" />
-              <span>{t(lang, 'mapView')}</span>
+              <span>{t(lang, 'nav.mapView')}</span>
             </button>
           </div>
         </div>
@@ -126,12 +240,29 @@ export const App: React.FC = () => {
           <div className="relative">
             <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-500" />
             <input
+              ref={searchInputRef}
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={t(lang, 'searchPlaceholder')}
-              className="w-full h-8 pl-8 pr-3 text-xs rounded-lg bg-slate-950/90 border border-slate-800 text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-500"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  if (searchQuery) {
+                    setSearchQuery('')
+                  } else {
+                    searchInputRef.current?.blur()
+                  }
+                }
+              }}
+              placeholder={t(lang, 'nav.searchPlaceholder')}
+              className="w-full h-8 pl-8 pr-14 text-xs rounded-lg bg-slate-950/90 border border-slate-800 text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-500"
             />
+            {!searchQuery && (
+              <kbd className="pointer-events-none absolute right-2 top-1.5 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-[10px] font-mono text-slate-500">
+                {isMacPlatform() ? '⌘F' : 'Ctrl+F'}
+              </kbd>
+            )}
           </div>
         </div>
 
@@ -143,27 +274,28 @@ export const App: React.FC = () => {
               <span>
                 {scanProgress && scanProgress.totalFiles > 0
                   ? `${scanProgress.scannedFiles} / ${scanProgress.totalFiles} scanned`
-                  : t(lang, 'scanning')}
+                  : t(lang, 'nav.scanning')}
               </span>
             </div>
           )}
 
           <button
             onClick={() => void handleImportButton()}
+            title={withShortcutHint(t(lang, 'nav.importCard'), 'open-import', lang)}
             className="h-8 px-3 rounded-lg bg-sky-500 text-slate-950 font-semibold hover:bg-sky-400 transition flex items-center gap-1.5"
           >
             <HardDriveDownload className="w-3.5 h-3.5" />
             <span>
               {connectedDrives.length > 0
                 ? `${connectedDrives[0].deviceModel} (${connectedDrives[0].driveLetter})`
-                : t(lang, 'importCard')}
+                : t(lang, 'nav.importCard')}
             </span>
           </button>
 
           <button
             disabled={isScanning}
             onClick={() => void rescanAll()}
-            title={t(lang, 'rescan')}
+            title={withShortcutHint(t(lang, 'nav.rescan'), 'rescan-all', lang)}
             className="h-8 w-8 rounded-lg border border-slate-700 bg-slate-900 hover:border-slate-500 text-slate-300 flex items-center justify-center disabled:opacity-40"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isScanning ? 'animate-spin' : ''}`} />
@@ -171,7 +303,7 @@ export const App: React.FC = () => {
 
           <button
             onClick={() => void updateSettings({ language: lang === 'en' ? 'zh' : 'en' })}
-            title="Switch EN / 简体中文"
+            title={withShortcutHint(t(lang, 'nav.switchLanguage'), 'toggle-language', lang)}
             className="h-8 px-2 rounded-lg border border-slate-700 bg-slate-900 hover:border-slate-500 text-slate-300 flex items-center gap-1 font-mono"
           >
             <Languages className="w-3.5 h-3.5" />
@@ -179,8 +311,16 @@ export const App: React.FC = () => {
           </button>
 
           <button
+            onClick={() => setShortcutsModalOpen(true)}
+            title={withShortcutHint(t(lang, 'shortcuts.title'), 'open-shortcuts', lang)}
+            className="h-8 w-8 rounded-lg border border-slate-700 bg-slate-900 hover:border-slate-500 text-slate-300 flex items-center justify-center"
+          >
+            <Keyboard className="w-3.5 h-3.5" />
+          </button>
+
+          <button
             onClick={() => setSettingsOpen(true)}
-            title={t(lang, 'settings')}
+            title={withShortcutHint(t(lang, 'nav.settings'), 'open-settings', lang)}
             className="h-8 w-8 rounded-lg border border-slate-700 bg-slate-900 hover:border-slate-500 text-slate-300 flex items-center justify-center"
           >
             <Settings className="w-3.5 h-3.5" />
@@ -202,6 +342,7 @@ export const App: React.FC = () => {
       <IngestModal />
       <SettingsModal />
       <EditTagModal />
+      <ShortcutsModal />
       <FullscreenPlayer />
 
       {/* Auto-Dismiss Toast / Warning Notification */}

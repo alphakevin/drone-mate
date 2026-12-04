@@ -31,6 +31,16 @@ import { FlightMapContainer } from './map/FlightMapContainer'
 import { getMapProvider } from './map/registry'
 import { VideoHudPlayer } from './VideoHudPlayer'
 import { SelectMenu } from './SelectMenu'
+import {
+  getShortcutLabel,
+  hasNonShiftModifier,
+  isCopyPathShortcut,
+  isEditTagShortcut,
+  isExportGpxShortcut,
+  isRevealShortcut,
+  isTextInputTarget,
+  withShortcutHint
+} from '../utils/shortcuts'
 import type { Language, MediaBundle, TelemetryPoint } from '@shared/types'
 
 const FlightTelemetrySparkline: React.FC<{
@@ -433,6 +443,132 @@ export const MapView: React.FC = () => {
     }
   }, [activeBundle?.id, poiMode])
 
+  // MapView keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented || contextMenu) return
+      const state = useAppStore.getState()
+      if (state.mainView !== 'map') return
+      if (
+        state.fullscreenBundleId ||
+        state.settingsOpen ||
+        state.ingestModalOpen ||
+        Boolean(state.editingTagPoiKey) ||
+        state.shortcutsModalOpen
+      ) {
+        return
+      }
+      if (isTextInputTarget(e.target)) return
+
+      // Reveal in Finder / Explorer (⌥⌘R / Shift+Alt+R)
+      if (isRevealShortcut(e)) {
+        const target = activeBundle?.masterPath || activePoi?.folderPaths[0]
+        if (target) {
+          e.preventDefault()
+          void window.droneMate.revealInExplorer(target).then((ok) => {
+            if (ok === false && activeBundle) void handleMissingSource(activeBundle, target)
+          })
+        }
+        return
+      }
+
+      // Copy File Path (⌥⌘C / Ctrl+Shift+C)
+      if (isCopyPathShortcut(e)) {
+        if (activeBundle) {
+          e.preventDefault()
+          void navigator.clipboard.writeText(activeBundle.masterPath)
+          showToast(lang === 'zh' ? '已复制文件路径' : 'Copied file path')
+        }
+        return
+      }
+
+      // Export GPX (⇧⌘E / Ctrl+Shift+E)
+      if (isExportGpxShortcut(e)) {
+        if (activeBundle && activeTrack.length > 1) {
+          e.preventDefault()
+          void window.droneMate.exportGpx(activeBundle.id).then((saved) => {
+            if (saved) showToast(`Exported GPX: ${saved}`)
+          })
+        }
+        return
+      }
+
+      // Edit POI Tag (T or Windows F2)
+      if (isEditTagShortcut(e)) {
+        const key = activeBundle?.poiKey || activePoi?.id
+        if (key) {
+          e.preventDefault()
+          openEditTagModal(key)
+        }
+        return
+      }
+
+      if (hasNonShiftModifier(e) || e.shiftKey) return
+
+      const lower = e.key.toLowerCase()
+      if (lower === 'r') {
+        e.preventDefault()
+        setMapScope(mapScope === 'pois' ? 'routes' : 'pois')
+      } else if (e.key === '3') {
+        const provider = getMapProvider(settings?.mapProvider)
+        if (provider.supports3D) {
+          e.preventDefault()
+          setMapDimension(mapDimension === '2d' ? '3d' : '2d')
+        }
+      } else if (lower === 'c') {
+        const provider = getMapProvider(settings?.mapProvider)
+        if (provider.supports3D && mapDimension === '3d') {
+          e.preventDefault()
+          const order: Array<'pov' | 'chase' | 'free'> = ['pov', 'chase', 'free']
+          const idx = order.indexOf(cameraSyncMode)
+          setCameraSyncMode(order[(idx + 1) % order.length])
+        }
+      } else if (lower === 'y') {
+        const provider = getMapProvider(settings?.mapProvider)
+        const effectiveDim = provider.supports3D ? mapDimension : '2d'
+        const allowed = effectiveDim === '3d' ? provider.supportedLayers3D : provider.supportedLayers2D
+        if (allowed.length > 1) {
+          e.preventDefault()
+          const idx = allowed.indexOf(mapLayer)
+          setMapLayer(allowed[(idx + 1) % allowed.length])
+        }
+      } else if (lower === 'a' && mapDimension === '2d' && mapScope === 'routes') {
+        e.preventDefault()
+        setColorByAlt(!colorByAlt)
+      } else if (lower === 'p' && activeBundle) {
+        e.preventDefault()
+        void toggleStar(activeBundle.id)
+      } else if ((e.key === '[' || e.key === ']') && visibleBundles.length > 1) {
+        e.preventDefault()
+        const curIdx = activeBundle ? visibleBundles.findIndex((b) => b.id === activeBundle.id) : 0
+        const nextIdx =
+          e.key === '['
+            ? Math.max(0, curIdx - 1)
+            : Math.min(visibleBundles.length - 1, curIdx + 1)
+        const target = visibleBundles[nextIdx]
+        if (target && target.id !== activeBundle?.id) {
+          selectMapBundle(target.id)
+        }
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [
+    contextMenu,
+    activeBundle,
+    activePoi,
+    activeTrack.length,
+    visibleBundles,
+    mapScope,
+    mapDimension,
+    cameraSyncMode,
+    mapLayer,
+    colorByAlt,
+    settings?.mapProvider,
+    lang
+  ])
+
   return (
     <div className="flex-1 flex min-h-0 overflow-hidden">
       {/* Left Main Map Workspace (~60%) */}
@@ -444,33 +580,33 @@ export const MapView: React.FC = () => {
             <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5">
               <button
                 onClick={() => setMapScope('pois')}
-                title={
-                  mapScope === 'pois'
-                    ? 'Active: Showing clustered POI bubbles'
-                    : 'Switch to clustered POI overview bubbles'
-                }
+                title={withShortcutHint(
+                  t(lang, mapScope === 'pois' ? 'map.poisActiveTip' : 'map.poisSwitchTip'),
+                  'map-scope',
+                  lang
+                )}
                 className={`px-2.5 py-1 rounded-md transition ${
                   mapScope === 'pois'
                     ? 'bg-sky-500 text-slate-950 font-semibold shadow-sm'
                     : 'text-slate-400 hover:text-slate-100'
                 }`}
               >
-                {t(lang, 'allPois')} ({pois.length})
+                {t(lang, 'map.allPois')} ({pois.length})
               </button>
               <button
                 onClick={() => setMapScope('routes')}
-                title={
-                  mapScope === 'routes'
-                    ? 'Active: Showing flight paths & photo camera angles'
-                    : 'Switch to detailed flight paths & photo camera angles'
-                }
+                title={withShortcutHint(
+                  t(lang, mapScope === 'routes' ? 'map.routesActiveTip' : 'map.routesSwitchTip'),
+                  'map-scope',
+                  lang
+                )}
                 className={`px-2.5 py-1 rounded-md transition ${
                   mapScope === 'routes'
                     ? 'bg-sky-500 text-slate-950 font-semibold shadow-sm'
                     : 'text-slate-400 hover:text-slate-100'
                 }`}
               >
-                {t(lang, 'flightRoutes')}
+                {t(lang, 'map.flightRoutes')}
               </button>
             </div>
 
@@ -500,7 +636,11 @@ export const MapView: React.FC = () => {
               <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 font-mono">
                 <button
                   onClick={() => setMapDimension('2d')}
-                  title={mapDimension === '2d' ? 'Active: Standard 2D Map' : 'Switch to 2D Map'}
+                  title={withShortcutHint(
+                    t(lang, mapDimension === '2d' ? 'map.mode2dActiveTip' : 'map.mode2dSwitchTip'),
+                    'map-dimension',
+                    lang
+                  )}
                   className={`px-2.5 py-1 rounded-md transition ${
                     mapDimension === '2d'
                       ? 'bg-sky-500 text-slate-950 font-bold shadow-sm'
@@ -511,11 +651,11 @@ export const MapView: React.FC = () => {
                 </button>
                 <button
                   onClick={() => setMapDimension('3d')}
-                  title={
-                    mapDimension === '3d'
-                      ? 'Active: 3D Perspective'
-                      : 'Switch to 3D Perspective'
-                  }
+                  title={withShortcutHint(
+                    t(lang, mapDimension === '3d' ? 'map.mode3dActiveTip' : 'map.mode3dSwitchTip'),
+                    'map-dimension',
+                    lang
+                  )}
                   className={`px-2.5 py-1 rounded-md transition ${
                     mapDimension === '3d'
                       ? 'bg-amber-400 text-slate-950 font-bold shadow-sm'
@@ -576,7 +716,7 @@ export const MapView: React.FC = () => {
               const layerOptions: Array<{ value: typeof mapLayer; label: string; description: string }> = [
                 {
                   value: 'satellite',
-                  label: t(lang, 'satellite'),
+                  label: t(lang, 'map.satellite'),
                   description:
                     mapDimension === '3d'
                       ? lang === 'zh'
@@ -588,13 +728,13 @@ export const MapView: React.FC = () => {
                 },
                 {
                   value: 'terrain',
-                  label: t(lang, 'terrain'),
+                  label: t(lang, 'map.terrain'),
                   description:
                     lang === 'zh' ? '山脉等高线与地形起伏' : 'Topographic elevation & relief shading'
                 },
                 {
                   value: 'hybrid',
-                  label: t(lang, 'hybrid'),
+                  label: t(lang, 'map.hybrid'),
                   description:
                     mapDimension === '3d'
                       ? lang === 'zh'
@@ -606,7 +746,7 @@ export const MapView: React.FC = () => {
                 },
                 {
                   value: 'roadmap',
-                  label: t(lang, 'roadmap'),
+                  label: t(lang, 'map.roadmap'),
                   description:
                     lang === 'zh' ? 'OpenStreetMap 矢量街道地图' : 'OpenStreetMap street & road layer'
                 }
@@ -717,7 +857,7 @@ export const MapView: React.FC = () => {
                 {activePoi && (
                   <button
                     onClick={() => openEditTagModal(activePoi.id)}
-                    title={lang === 'zh' ? '编辑日期与地点标签' : 'Edit Date & Place Tag'}
+                    title={withShortcutHint(t(lang, 'map.editTagTip'), 'map-edit-tag', lang)}
                     className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-amber-300 transition shrink-0"
                   >
                     <Pencil className="w-3 h-3" />
@@ -739,7 +879,7 @@ export const MapView: React.FC = () => {
                   const ok = await window.droneMate.revealInExplorer(target)
                   if (ok === false && activeBundle) void handleMissingSource(activeBundle, target)
                 }}
-                title={revealInOsLabel(lang)}
+                title={withShortcutHint(revealInOsLabel(lang), 'reveal-in-os', lang)}
                 className="px-2 py-1 rounded border border-slate-700 bg-slate-900 hover:border-sky-500 text-xs text-slate-200 flex items-center gap-1 shrink-0"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
@@ -751,7 +891,7 @@ export const MapView: React.FC = () => {
           {/* Dynamic Lens Filter Pills (Filters BOTH right panel & map routes!) */}
           {poiLenses.length > 0 && (
             <div className="flex flex-wrap items-center gap-1 text-[11px]">
-              <span className="text-slate-400 mr-0.5">{t(lang, 'lens')}:</span>
+              <span className="text-slate-400 mr-0.5">{t(lang, 'browse.lens')}:</span>
               <button
                 onClick={() => setPoiLens('all')}
                 className={`px-2 py-0.5 rounded-full border transition ${
@@ -760,7 +900,7 @@ export const MapView: React.FC = () => {
                     : 'bg-slate-900 border-slate-700 text-slate-300'
                 }`}
               >
-                {t(lang, 'all')}
+                {t(lang, 'common.all')}
               </button>
               {poiLenses.map((fl) => (
                 <button
@@ -789,7 +929,7 @@ export const MapView: React.FC = () => {
                     poiKind === k ? 'bg-sky-500 text-slate-950 font-semibold' : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  {k === 'all' ? t(lang, 'all') : k === 'video' ? t(lang, 'videos') : t(lang, 'photos')}
+                  {k === 'all' ? t(lang, 'common.all') : k === 'video' ? t(lang, 'browse.videos') : t(lang, 'browse.photos')}
                 </button>
               ))}
               <span className="text-slate-700 mx-0.5">|</span>
@@ -797,14 +937,14 @@ export const MapView: React.FC = () => {
                 <button
                   key={o}
                   onClick={() => setPoiOrient(o)}
-                  title={o === 'landscape' ? 'Horizontal' : o === 'portrait' ? 'Vertical' : 'All'}
+                  title={o === 'landscape' ? t(lang, 'browse.horizontal') : o === 'portrait' ? t(lang, 'browse.vertical') : t(lang, 'common.all')}
                   className={`px-1.5 py-0.5 rounded border transition ${
                     poiOrient === o
                       ? 'bg-sky-500 text-slate-950 border-sky-500 font-semibold'
                       : 'bg-slate-900 border-slate-700 text-slate-300'
                   }`}
                 >
-                  {o === 'all' ? t(lang, 'all') : o === 'landscape' ? '▭' : '▯'}
+                  {o === 'all' ? t(lang, 'common.all') : o === 'landscape' ? '▭' : '▯'}
                 </button>
               ))}
             </div>
@@ -817,7 +957,7 @@ export const MapView: React.FC = () => {
                 }`}
               >
                 <LayoutGrid className="w-3 h-3" />
-                <span>{t(lang, 'thumbnails')}</span>
+                <span>{t(lang, 'browse.thumbnails')}</span>
               </button>
               <button
                 onClick={() => setPoiMode('list')}
@@ -826,7 +966,7 @@ export const MapView: React.FC = () => {
                 }`}
               >
                 <List className="w-3 h-3" />
-                <span>{t(lang, 'details')}</span>
+                <span>{t(lang, 'browse.details')}</span>
               </button>
             </div>
           </div>
@@ -841,7 +981,7 @@ export const MapView: React.FC = () => {
         <div className="flex-1 overflow-y-auto custom-scroll p-3">
           {visibleBundles.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-400 space-y-2">
-              <div>{t(lang, 'noMediaMatch')}</div>
+              <div>{t(lang, 'common.noMediaMatch')}</div>
               <button
                 onClick={() => {
                   setPoiLens('all')
@@ -851,7 +991,7 @@ export const MapView: React.FC = () => {
                 }}
                 className="px-2.5 py-1 rounded border border-slate-700 bg-slate-900 text-slate-200"
               >
-                {t(lang, 'resetFilters')}
+                {t(lang, 'common.resetFilters')}
               </button>
             </div>
           ) : poiMode === 'grid' ? (
@@ -966,10 +1106,13 @@ export const MapView: React.FC = () => {
               const ok = await window.droneMate.revealInExplorer(targetBundle.masterPath)
               if (ok === false) void handleMissingSource(targetBundle, targetBundle.masterPath)
             }}
-            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/15 hover:text-sky-200 flex items-center gap-2 transition"
+            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/15 hover:text-sky-200 flex items-center justify-between gap-2 transition"
           >
-            <FolderOpen className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-            <span>{revealInOsLabel(lang)}</span>
+            <span className="flex items-center gap-2 min-w-0">
+              <FolderOpen className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              <span className="truncate">{revealInOsLabel(lang)}</span>
+            </span>
+            <span className="text-[10px] font-mono text-slate-500 shrink-0">{getShortcutLabel('reveal-in-os')}</span>
           </button>
 
           <button
@@ -977,10 +1120,13 @@ export const MapView: React.FC = () => {
               openFullscreen(contextMenu.bundle.id, poiPlaylistIds)
               setContextMenu(null)
             }}
-            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center gap-2 transition"
+            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between gap-2 transition"
           >
-            <Maximize2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span>{lang === 'zh' ? '全屏播放 / 预览' : 'Open Full-Screen Player'}</span>
+            <span className="flex items-center gap-2 min-w-0">
+              <Maximize2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span className="truncate">{lang === 'zh' ? '全屏播放 / 预览' : 'Open Full-Screen Player'}</span>
+            </span>
+            <span className="text-[10px] font-mono text-slate-500 shrink-0">F</span>
           </button>
 
           <button
@@ -1001,10 +1147,13 @@ export const MapView: React.FC = () => {
                 if (key) openEditTagModal(key)
                 setContextMenu(null)
               }}
-              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-amber-500/15 hover:text-amber-200 flex items-center gap-2 transition"
+              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-amber-500/15 hover:text-amber-200 flex items-center justify-between gap-2 transition"
             >
-              <Pencil className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              <span>{lang === 'zh' ? '编辑日期与地点标签...' : 'Edit Date & Place Tag...'}</span>
+              <span className="flex items-center gap-2 min-w-0">
+                <Pencil className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="truncate">{lang === 'zh' ? '编辑日期与地点标签...' : 'Edit Date & Place Tag...'}</span>
+              </span>
+              <span className="text-[10px] font-mono text-slate-500 shrink-0">{getShortcutLabel('map-edit-tag')}</span>
             </button>
           )}
 
@@ -1015,22 +1164,25 @@ export const MapView: React.FC = () => {
               void toggleStar(contextMenu.bundle.id)
               setContextMenu(null)
             }}
-            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center gap-2 transition"
+            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between gap-2 transition"
           >
-            <Star
-              className={`w-3.5 h-3.5 shrink-0 ${
-                contextMenu.bundle.starred ? 'fill-amber-400 text-amber-400' : 'text-slate-400'
-              }`}
-            />
-            <span>
-              {contextMenu.bundle.starred
-                ? lang === 'zh'
-                  ? '取消星标'
-                  : 'Remove Pick / Star'
-                : lang === 'zh'
-                  ? '标记精选'
-                  : 'Mark as Pick / Star'}
+            <span className="flex items-center gap-2 min-w-0">
+              <Star
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  contextMenu.bundle.starred ? 'fill-amber-400 text-amber-400' : 'text-slate-400'
+                }`}
+              />
+              <span className="truncate">
+                {contextMenu.bundle.starred
+                  ? lang === 'zh'
+                    ? '取消星标'
+                    : 'Remove Pick / Star'
+                  : lang === 'zh'
+                    ? '标记精选'
+                    : 'Mark as Pick / Star'}
+              </span>
             </span>
+            <span className="text-[10px] font-mono text-slate-500 shrink-0">P</span>
           </button>
 
           {contextMenu.bundle.hasTrack && (
@@ -1041,10 +1193,13 @@ export const MapView: React.FC = () => {
                 const saved = await window.droneMate.exportGpx(id)
                 if (saved) showToast(`Exported GPX: ${saved}`)
               }}
-              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center gap-2 transition"
+              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between gap-2 transition"
             >
-              <Download className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span>{t(lang, 'exportGpx')}</span>
+              <span className="flex items-center gap-2 min-w-0">
+                <Download className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span className="truncate">{t(lang, 'common.exportGpx')}</span>
+              </span>
+              <span className="text-[10px] font-mono text-slate-500 shrink-0">{getShortcutLabel('map-export-gpx')}</span>
             </button>
           )}
 
@@ -1054,10 +1209,13 @@ export const MapView: React.FC = () => {
               showToast(lang === 'zh' ? '已复制文件路径' : 'Copied file path')
               setContextMenu(null)
             }}
-            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center gap-2 transition"
+            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between gap-2 transition"
           >
-            <Copy className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span>{lang === 'zh' ? '复制文件路径' : 'Copy File Path'}</span>
+            <span className="flex items-center gap-2 min-w-0">
+              <Copy className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span className="truncate">{lang === 'zh' ? '复制文件路径' : 'Copy File Path'}</span>
+            </span>
+            <span className="text-[10px] font-mono text-slate-500 shrink-0">{getShortcutLabel('copy-path')}</span>
           </button>
         </div>
       )}

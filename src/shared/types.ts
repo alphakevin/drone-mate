@@ -10,6 +10,16 @@ export type FullscreenVideoSource = 'lrf' | 'master'
 export type VirtualTagGroupBy = 'none' | 'year' | 'month'
 export type DateFormatStyle = 'iso' | 'short' | 'long'
 
+export type AppMenuAction =
+  | 'view-browse'
+  | 'view-map'
+  | 'focus-search'
+  | 'open-import'
+  | 'open-settings'
+  | 'rescan-all'
+  | 'toggle-language'
+  | 'open-shortcuts'
+
 export interface TelemetryPoint {
   t: number // seconds from start
   lat: number

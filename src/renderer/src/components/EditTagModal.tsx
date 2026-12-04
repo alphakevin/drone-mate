@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Loader2, MapPin, Pencil, Sparkles, X } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
+import { isModalSubmitShortcut } from '../utils/shortcuts'
 
 interface Suggestion {
   name: string
@@ -107,13 +108,11 @@ export const EditTagModal: React.FC = () => {
     }
   }, [targetInfo?.poiKey])
 
-  if (!targetInfo) return null
-
   const combinedTag = placeName.trim() ? `${isoDate.trim()} ${placeName.trim()}` : isoDate.trim()
 
   const handleSave = async (e?: React.FormEvent): Promise<void> => {
     e?.preventDefault()
-    if (!combinedTag || saving) return
+    if (!targetInfo || !combinedTag || saving) return
     setSaving(true)
     try {
       const compactDate = isoDate.replace(/\D/g, '').slice(0, 8) || targetInfo.dateKey
@@ -123,6 +122,24 @@ export const EditTagModal: React.FC = () => {
       setSaving(false)
     }
   }
+
+  useEffect(() => {
+    if (!targetInfo) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        closeEditTagModal()
+      } else if (isModalSubmitShortcut(e)) {
+        e.preventDefault()
+        void handleSave()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [targetInfo, combinedTag, isoDate, saving])
+
+  if (!targetInfo) return null
 
   return (
     <div

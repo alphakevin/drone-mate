@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, Copy, FolderInput, FolderOpen, HardDrive, Link2, Loader2, Sparkles, X } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
 import { t } from '../i18n'
 import { formatBytes, formatDateByStyle, formatVirtualTagDisplay, getVirtualTagGroupMeta } from '../utils/format'
+import { isModalSubmitShortcut } from '../utils/shortcuts'
 import type {
   ImportPolicy,
   IngestProgressEvent,
@@ -43,6 +44,25 @@ export const IngestModal: React.FC = () => {
 
   const [progress, setProgress] = useState<IngestProgressEvent | null>(null)
   const [importing, setImporting] = useState(false)
+  const submitHandlerRef = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    if (!ingestModalOpen) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        if (!importing) {
+          e.preventDefault()
+          e.stopPropagation()
+          closeIngestModal()
+        }
+      } else if (isModalSubmitShortcut(e)) {
+        e.preventDefault()
+        submitHandlerRef.current?.()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [ingestModalOpen, importing, closeIngestModal])
 
   // Reset defaults when modal opens
   useEffect(() => {
@@ -205,6 +225,9 @@ export const IngestModal: React.FC = () => {
       setImporting(false)
     }
   }
+  submitHandlerRef.current = () => {
+    void handleStartImport()
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm">
@@ -217,7 +240,7 @@ export const IngestModal: React.FC = () => {
             </div>
             <div className="min-w-0">
               <div className="text-sm font-semibold text-white flex items-center gap-2">
-                <span>{scanResult?.drive.deviceModel || t(lang, 'ingestTitle')}</span>
+                <span>{scanResult?.drive.deviceModel || t(lang, 'ingest.title')}</span>
                 {scanResult && (
                   <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-medium">
                     {scanResult.drive.deviceBrand || 'Auto-Detect'}
@@ -300,20 +323,20 @@ export const IngestModal: React.FC = () => {
                 [
                   [
                     'copy',
-                    t(lang, 'copyVerify'),
+                    t(lang, 'ingest.copyVerify'),
                     lang === 'zh' ? '复制到目标媒体库并校验，保留源盘文件' : 'Copy & verify to target library, keep source intact',
                     <Copy key="copy" className="w-3.5 h-3.5 text-sky-400 shrink-0" />
                   ],
                   [
                     'move',
-                    t(lang, 'moveFiles'),
+                    t(lang, 'ingest.moveFiles'),
                     lang === 'zh' ? '复制到目标库校验后删除源文件' : 'Copy, verify, then remove files from source',
                     <FolderInput key="move" className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                   ],
                   [
                     'instance',
-                    t(lang, 'instanceMode'),
-                    t(lang, 'instanceModeDesc'),
+                    t(lang, 'ingest.instanceMode'),
+                    t(lang, 'ingest.instanceModeDesc'),
                     <Link2 key="instance" className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                   ]
                 ] as const
@@ -399,9 +422,9 @@ export const IngestModal: React.FC = () => {
                 {(
                   [
                     ['preserve-original', 'Original Structure + Virtual Tags', 'Keeps DCIM intact (Recommended)'],
-                    ['separate', t(lang, 'separateMode'), 'Per-device Organized folders'],
-                    ['universal', t(lang, 'universalMode'), 'Merge devices by trip folder'],
-                    ['hybrid', t(lang, 'hybridMode'), 'Trip folder / device subfolder']
+                    ['separate', t(lang, 'ingest.separateMode'), 'Per-device Organized folders'],
+                    ['universal', t(lang, 'ingest.universalMode'), 'Merge devices by trip folder'],
+                    ['hybrid', t(lang, 'ingest.hybridMode'), 'Trip folder / device subfolder']
                   ] as const
                 ).map(([mode, title, desc]) => (
                   <button
@@ -432,7 +455,7 @@ export const IngestModal: React.FC = () => {
                   onChange={(e) => setKeepLrf(e.target.checked)}
                   className="accent-sky-400"
                 />
-                <span>{t(lang, 'keepLrf')}</span>
+                <span>{t(lang, 'ingest.keepLrf')}</span>
               </label>
             </div>
           )}
@@ -658,7 +681,7 @@ export const IngestModal: React.FC = () => {
               onClick={() => !importing && closeIngestModal()}
               className="px-3 py-1.5 rounded-lg border border-slate-700 text-xs text-slate-300 hover:border-slate-500"
             >
-              {t(lang, 'dismiss')}
+              {t(lang, 'common.dismiss')}
             </button>
             <button
               disabled={!canSubmit}
@@ -668,10 +691,10 @@ export const IngestModal: React.FC = () => {
               }`}
             >
               {importing
-                ? t(lang, 'importing')
+                ? t(lang, 'ingest.importing')
                 : isInstance
-                  ? `${t(lang, 'mountInPlace')} (${selectedNewCount})`
-                  : `${t(lang, 'startImport')} (${selectedNewCount})`}
+                  ? `${t(lang, 'ingest.mountInPlace')} (${selectedNewCount})`
+                  : `${t(lang, 'ingest.startImport')} (${selectedNewCount})`}
             </button>
           </div>
         </div>

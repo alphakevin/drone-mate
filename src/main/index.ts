@@ -2,7 +2,8 @@ import fs from 'fs'
 import path from 'path'
 import http from 'http'
 import crypto from 'crypto'
-import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron'
+import type { MenuItemConstructorOptions } from 'electron'
 import { SettingsService } from './services/settings'
 import { CatalogService, formatIsoDate } from './services/catalog'
 import { isFolderPoiKey } from './services/poiKey'
@@ -12,7 +13,8 @@ import { GeocoderService } from './services/geocoder'
 import { DriveWatcherService } from './services/driveWatcher'
 import { IngestService } from './services/ingest'
 import { extractDjmdGimbalAngles, mergeDjmdIntoTrack } from './services/djmdParser'
-import type { AppSettings, IngestRequest } from '@shared/types'
+import { t } from '@shared/i18n'
+import type { AppMenuAction, AppSettings, IngestRequest, Language } from '@shared/types'
 
 // Register custom schemes before app is ready so HTML5 <video> streaming & Range scrubbing work smoothly
 protocol.registerSchemesAsPrivileged([
@@ -212,6 +214,146 @@ function registerProtocols(): void {
   })
 }
 
+function sendMenuAction(action: AppMenuAction): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('app:menuAction', action)
+  }
+}
+
+function installApplicationMenu(lang: Language): void {
+  const isMac = process.platform === 'darwin'
+  const isDev = Boolean(process.env.ELECTRON_RENDERER_URL)
+
+  const template: MenuItemConstructorOptions[] = [
+    ...(isMac
+      ? [
+          {
+            label: app.name,
+            submenu: [
+              { role: 'about' as const, label: t(lang, 'menu.about', { app: app.name }) },
+              { type: 'separator' as const },
+              {
+                label: t(lang, 'menu.settings'),
+                accelerator: 'CmdOrCtrl+,',
+                click: () => sendMenuAction('open-settings')
+              },
+              { type: 'separator' as const },
+              { role: 'services' as const, label: t(lang, 'menu.services') },
+              { type: 'separator' as const },
+              { role: 'hide' as const, label: t(lang, 'menu.hide', { app: app.name }) },
+              { role: 'hideOthers' as const, label: t(lang, 'menu.hideOthers') },
+              { role: 'unhide' as const, label: t(lang, 'menu.showAll') },
+              { type: 'separator' as const },
+              { role: 'quit' as const, label: t(lang, 'menu.quitApp', { app: app.name }) }
+            ]
+          }
+        ]
+      : []),
+    {
+      label: t(lang, 'menu.file'),
+      submenu: [
+        {
+          label: t(lang, 'menu.importMedia'),
+          accelerator: 'CmdOrCtrl+I',
+          click: () => sendMenuAction('open-import')
+        },
+        {
+          label: t(lang, 'menu.rescanAll'),
+          accelerator: 'CmdOrCtrl+Shift+R',
+          click: () => sendMenuAction('rescan-all')
+        },
+        ...(!isMac
+          ? [
+              { type: 'separator' as const },
+              {
+                label: t(lang, 'menu.settings'),
+                accelerator: 'CmdOrCtrl+,',
+                click: () => sendMenuAction('open-settings')
+              }
+            ]
+          : []),
+        { type: 'separator' as const },
+        isMac
+          ? { role: 'close' as const, label: t(lang, 'menu.closeWindow') }
+          : { role: 'quit' as const, label: t(lang, 'menu.quit') }
+      ]
+    },
+    {
+      label: t(lang, 'menu.edit'),
+      submenu: [
+        { role: 'undo' as const, label: t(lang, 'menu.undo') },
+        { role: 'redo' as const, label: t(lang, 'menu.redo') },
+        { type: 'separator' as const },
+        { role: 'cut' as const, label: t(lang, 'menu.cut') },
+        { role: 'copy' as const, label: t(lang, 'menu.copy') },
+        { role: 'paste' as const, label: t(lang, 'menu.paste') },
+        { role: 'selectAll' as const, label: t(lang, 'menu.selectAll') },
+        { type: 'separator' as const },
+        {
+          label: t(lang, 'menu.find'),
+          accelerator: 'CmdOrCtrl+F',
+          click: () => sendMenuAction('focus-search')
+        }
+      ]
+    },
+    {
+      label: t(lang, 'menu.view'),
+      submenu: [
+        {
+          label: t(lang, 'menu.browse'),
+          accelerator: 'CmdOrCtrl+1',
+          click: () => sendMenuAction('view-browse')
+        },
+        {
+          label: t(lang, 'menu.mapView'),
+          accelerator: 'CmdOrCtrl+2',
+          click: () => sendMenuAction('view-map')
+        },
+        { type: 'separator' as const },
+        {
+          label: t(lang, 'menu.switchLanguage'),
+          accelerator: 'CmdOrCtrl+Alt+L',
+          click: () => sendMenuAction('toggle-language')
+        },
+        { type: 'separator' as const },
+        { role: 'togglefullscreen' as const, label: t(lang, 'menu.toggleFullScreen') },
+        ...(isDev
+          ? [
+              { type: 'separator' as const },
+              { role: 'reload' as const, label: t(lang, 'menu.reload') },
+              { role: 'toggleDevTools' as const, label: t(lang, 'menu.toggleDevTools') }
+            ]
+          : [])
+      ]
+    },
+    {
+      label: t(lang, 'menu.window'),
+      submenu: [
+        { role: 'minimize' as const, label: t(lang, 'menu.minimize') },
+        { role: 'zoom' as const, label: t(lang, 'menu.zoom') },
+        ...(isMac
+          ? [
+              { type: 'separator' as const },
+              { role: 'front' as const, label: t(lang, 'menu.bringAllToFront') }
+            ]
+          : [{ role: 'close' as const, label: t(lang, 'common.close') }])
+      ]
+    },
+    {
+      label: t(lang, 'menu.help'),
+      submenu: [
+        {
+          label: t(lang, 'menu.keyboardShortcuts'),
+          accelerator: 'CmdOrCtrl+/',
+          click: () => sendMenuAction('open-shortcuts')
+        }
+      ]
+    }
+  ]
+
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -250,7 +392,13 @@ function registerIpc(): void {
     settingsService.setArcGisApiKey(key)
     return settingsService.getSettings()
   })
-  ipcMain.handle('settings:update', (_e, patch: Partial<AppSettings>) => settingsService.updateSettings(patch))
+  ipcMain.handle('settings:update', (_e, patch: Partial<AppSettings>) => {
+    const updated = settingsService.updateSettings(patch)
+    if (patch.language) {
+      installApplicationMenu(updated.language)
+    }
+    return updated
+  })
 
   ipcMain.handle('settings:pickFolder', async () => {
     const res = await dialog.showOpenDialog({
@@ -513,6 +661,7 @@ app.whenReady().then(async () => {
   await startLocalMediaServer()
   registerProtocols()
   registerIpc()
+  installApplicationMenu(settingsService.getSettings().language)
   createWindow()
   driveWatcher.start()
 

@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
+  AppMenuAction,
   AppSettings,
   DetectedDrive,
   FolderTreeNode,
@@ -67,6 +68,7 @@ export interface DroneMateApi {
   onDrivesChanged: (cb: (drives: DetectedDrive[]) => void) => () => void
   onIngestScanProgress: (cb: (ev: IngestScanProgressEvent) => void) => () => void
   onIngestProgress: (cb: (ev: IngestProgressEvent) => void) => () => void
+  onMenuAction: (cb: (action: AppMenuAction) => void) => () => void
 }
 
 const api: DroneMateApi = {
@@ -136,6 +138,11 @@ const api: DroneMateApi = {
     const handler = (_e: unknown, ev: IngestProgressEvent) => cb(ev)
     ipcRenderer.on('ingest:progress', handler)
     return () => ipcRenderer.removeListener('ingest:progress', handler)
+  },
+  onMenuAction: (cb) => {
+    const handler = (_e: unknown, action: AppMenuAction) => cb(action)
+    ipcRenderer.on('app:menuAction', handler)
+    return () => ipcRenderer.removeListener('app:menuAction', handler)
   }
 }
 

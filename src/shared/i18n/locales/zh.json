@@ -1,6 +1,7 @@
 {
   "common": {
     "all": "全部",
+    "save": "保存",
     "close": "关闭",
     "cancel": "取消",
     "dismiss": "关闭",
@@ -106,6 +107,14 @@
     "sectionTitle": "地图数据源",
     "requiresKeyBadge": "需要 Key",
     "keylessBadge": "免 Key",
+    "statusReady": "免 Key · 就绪",
+    "statusConfigured": "已配置",
+    "statusIncomplete": "未完整配置",
+    "statusKeyRequired": "需要 Key",
+    "sourceEncrypted": "本地加密 (safeStorage)",
+    "sourceEnv": "来自 .env.local",
+    "sourceNone": "未配置",
+    "safeStorageNote": "API Key 使用系统 safeStorage 本地加密保存，绝不会提交到 Git。",
     "openSettingsSwitchProvider": "前往设置切换地图源",
     "osm": {
       "label": "OpenStreetMap（开源免 Key）",
@@ -114,6 +123,9 @@
     "google": {
       "label": "Google 地图（自带 Key）",
       "description": "使用您自己的 API Key 加载 Google 高清卫星图与写实 3D 地形建筑。",
+      "keyLabel": "Google Maps Platform API Key",
+      "keyPlaceholder": "粘贴 Google Maps API Key...",
+      "keyConfiguredPlaceholder": "••••••••••••••••••••（输入新 Key 以覆盖）",
       "noKeyTitle": "尚未配置 Google Maps API Key",
       "noKeyDesc": "请在「设置」中填入 Google Maps API Key，或直接切换为免 Key 的 OpenStreetMap 地图源。",
       "errorTitle": "Google 地图加载失败",
@@ -122,6 +134,9 @@
     "arcgis": {
       "label": "ArcGIS Online（自带 Key）",
       "description": "使用您自己的 ArcGIS API Key 加载高清 Esri 卫星影像、地形图、混合图与街道图。",
+      "keyLabel": "ArcGIS Location Platform API Key",
+      "keyPlaceholder": "粘贴 ArcGIS API Key...",
+      "keyConfiguredPlaceholder": "••••••••••••••••••••（输入新 Key 以覆盖）",
       "noKeyTitle": "尚未配置 ArcGIS API Key",
       "noKeyDesc": "请在「设置」中填入 ArcGIS Location Platform API Key，或切换为免 Key 的 OpenStreetMap 地图源。",
       "errorTitle": "ArcGIS 地图加载失败",
@@ -130,6 +145,12 @@
     "amap": {
       "label": "高德地图（自带 Key）",
       "description": "国内直连 GCJ-02 精准对齐的卫星图、混合路网与 3D 矢量街道地图（需 Key + 安全密钥）。",
+      "keyLabel": "Web 端 JS API Key",
+      "keyPlaceholder": "粘贴高德 Web 端 Key...",
+      "keyConfiguredPlaceholder": "••••••••••••（输入新 Key 以覆盖）",
+      "securityCodeLabel": "安全密钥 (securityJsCode)",
+      "securityCodePlaceholder": "粘贴安全密钥 (securityJsCode)...",
+      "securityCodeConfiguredPlaceholder": "••••••••••••（输入新安全密钥以覆盖）",
       "noKeyTitle": "尚未配置高德地图 Key 或安全密钥",
       "noKeyDesc": "请在「设置」中同时填入高德 Web 端 JS API Key 与安全密钥 (securityJsCode)，或切换为免 Key 的 OpenStreetMap。",
       "errorTitle": "高德地图加载失败",
@@ -236,6 +257,15 @@
     },
     "notes": {
       "fs-prev-next": "浏览照片时也支持直接按 ← / →"
+    }
+  },
+  "settings": {
+    "title": "偏好设置",
+    "sections": {
+      "map": "地图数据源",
+      "library": "导入与媒体库",
+      "video": "视频",
+      "display": "显示"
     }
   }
 }

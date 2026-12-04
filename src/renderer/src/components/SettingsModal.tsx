@@ -1,10 +1,29 @@
-import React, { useEffect, useState } from 'react'
-import { FolderPlus, Globe2, KeyRound, ShieldCheck, Trash2, X } from 'lucide-react'
+import React, { useEffect, useRef, useState } from 'react'
+import { Film, FolderOpen, FolderPlus, Globe2, KeyRound, Monitor, ShieldCheck, Trash2, X } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
-import { t } from '../i18n'
+import { t, type TranslationKey } from '../i18n'
 import { formatVirtualTagDisplay, getVirtualTagGroupMeta } from '../utils/format'
 import { MAP_PROVIDER_LIST } from './map/registry'
-import type { DateFormatStyle, ImportPolicy, OrganizationMode, VirtualTagGroupBy } from '@shared/types'
+import type {
+  DateFormatStyle,
+  ImportPolicy,
+  MapProviderId,
+  OrganizationMode,
+  VirtualTagGroupBy
+} from '@shared/types'
+
+type SettingsSectionId = 'map' | 'library' | 'video' | 'display'
+
+const SETTINGS_SECTIONS: Array<{
+  id: SettingsSectionId
+  labelKey: TranslationKey
+  Icon: React.ComponentType<{ className?: string }>
+}> = [
+  { id: 'map', labelKey: 'settings.sections.map', Icon: Globe2 },
+  { id: 'library', labelKey: 'settings.sections.library', Icon: FolderOpen },
+  { id: 'video', labelKey: 'settings.sections.video', Icon: Film },
+  { id: 'display', labelKey: 'settings.sections.display', Icon: Monitor }
+]
 
 export const SettingsModal: React.FC = () => {
   const {
@@ -24,9 +43,23 @@ export const SettingsModal: React.FC = () => {
   const [amapKeyInput, setAmapKeyInput] = useState('')
   const [amapSecInput, setAmapSecInput] = useState('')
   const [addingRoot, setAddingRoot] = useState(false)
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>('map')
+
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const sectionRefs = useRef<Record<SettingsSectionId, HTMLElement | null>>({
+    map: null,
+    library: null,
+    video: null,
+    display: null
+  })
+  const ignoreScrollUntilRef = useRef(0)
 
   useEffect(() => {
     if (!settingsOpen) return
+    setActiveSection('map')
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0
+    }
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         e.preventDefault()
@@ -37,6 +70,43 @@ export const SettingsModal: React.FC = () => {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [settingsOpen, setSettingsOpen])
+
+  const scrollToSection = (sectionId: SettingsSectionId): void => {
+    setActiveSection(sectionId)
+    ignoreScrollUntilRef.current = Date.now() + 450
+    const container = scrollContainerRef.current
+    const target = sectionRefs.current[sectionId]
+    if (container && target) {
+      container.scrollTo({
+        top: Math.max(0, target.offsetTop - 20),
+        behavior: 'smooth'
+      })
+    } else if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }
+
+  const handleContentScroll = (): void => {
+    if (Date.now() < ignoreScrollUntilRef.current) return
+    const container = scrollContainerRef.current
+    if (!container) return
+
+    const nearBottom = container.scrollTop + container.clientHeight >= container.scrollHeight - 16
+    if (nearBottom) {
+      setActiveSection('display')
+      return
+    }
+
+    const scrollThreshold = container.scrollTop + 48
+    let current: SettingsSectionId = 'map'
+    for (const { id } of SETTINGS_SECTIONS) {
+      const el = sectionRefs.current[id]
+      if (el && el.offsetTop <= scrollThreshold) {
+        current = id
+      }
+    }
+    setActiveSection(current)
+  }
 
   if (!settingsOpen || !settings) return null
 
@@ -86,6 +156,70 @@ export const SettingsModal: React.FC = () => {
     }
   }
 
+  const getProviderStatus = (
+    providerId: MapProviderId
+  ): {
+    badgeLabel: string
+    badgeTone: 'emerald' | 'amber' | 'slate'
+    sourceLabel: string | null
+  } => {
+    const lang = settings.language
+    if (providerId === 'osm') {
+      return {
+        badgeLabel: t(lang, 'mapProviders.statusReady'),
+        badgeTone: 'emerald',
+        sourceLabel: null
+      }
+    }
+    if (providerId === 'google') {
+      const configured = settings.hasGoogleMapsKey
+      const sourceLabel =
+        settings.googleMapsKeySource === 'settings'
+          ? t(lang, 'mapProviders.sourceEncrypted')
+          : settings.googleMapsKeySource === 'env'
+            ? t(lang, 'mapProviders.sourceEnv')
+            : t(lang, 'mapProviders.sourceNone')
+      return {
+        badgeLabel: t(lang, configured ? 'mapProviders.statusConfigured' : 'mapProviders.statusKeyRequired'),
+        badgeTone: configured ? 'emerald' : 'amber',
+        sourceLabel
+      }
+    }
+    if (providerId === 'arcgis') {
+      const configured = settings.hasArcGisKey
+      const sourceLabel =
+        settings.arcGisKeySource === 'settings'
+          ? t(lang, 'mapProviders.sourceEncrypted')
+          : settings.arcGisKeySource === 'env'
+            ? t(lang, 'mapProviders.sourceEnv')
+            : t(lang, 'mapProviders.sourceNone')
+      return {
+        badgeLabel: t(lang, configured ? 'mapProviders.statusConfigured' : 'mapProviders.statusKeyRequired'),
+        badgeTone: configured ? 'emerald' : 'amber',
+        sourceLabel
+      }
+    }
+    // amap
+    const bothSet = settings.hasAmapKey && settings.hasAmapSecurityCode
+    const partialSet = settings.hasAmapKey || settings.hasAmapSecurityCode
+    const sourceLabel = bothSet
+      ? settings.amapKeySource === 'settings' || settings.amapSecurityCodeSource === 'settings'
+        ? t(lang, 'mapProviders.sourceEncrypted')
+        : t(lang, 'mapProviders.sourceEnv')
+      : partialSet
+        ? t(lang, 'mapProviders.statusIncomplete')
+        : t(lang, 'mapProviders.sourceNone')
+    return {
+      badgeLabel: bothSet
+        ? t(lang, 'mapProviders.statusConfigured')
+        : partialSet
+          ? t(lang, 'mapProviders.statusIncomplete')
+          : t(lang, 'mapProviders.statusKeyRequired'),
+      badgeTone: bothSet ? 'emerald' : 'amber',
+      sourceLabel
+    }
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm"
@@ -93,10 +227,10 @@ export const SettingsModal: React.FC = () => {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl bg-[#101826] border border-slate-700 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
+        className="w-full max-w-3xl bg-[#101826] border border-slate-700 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
       >
-        <div className="px-5 py-4 border-b border-slate-800 bg-[#0d1420] flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-white">Drone Mate Settings</h2>
+        <div className="px-5 py-4 border-b border-slate-800 bg-[#0d1420] flex items-center justify-between shrink-0">
+          <h2 className="text-sm font-semibold text-white">{t(settings.language, 'settings.title')}</h2>
           <button
             onClick={() => setSettingsOpen(false)}
             className="w-7 h-7 rounded-lg border border-slate-700 hover:border-slate-500 text-slate-300 flex items-center justify-center"
@@ -105,195 +239,286 @@ export const SettingsModal: React.FC = () => {
           </button>
         </div>
 
-        <div className="p-5 space-y-5 overflow-y-auto custom-scroll text-xs">
-          {/* Map Provider Selection */}
-          <div className="space-y-2">
-            <span className="font-semibold text-slate-200 flex items-center gap-1.5">
-              <Globe2 className="w-4 h-4 text-sky-400" />
-              <span>{t(settings.language, 'mapProviders.sectionTitle')}</span>
-            </span>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div className="flex flex-1 min-h-0">
+          {/* Vertical Section Tabs */}
+          <nav
+            role="tablist"
+            aria-orientation="vertical"
+            aria-label="Settings Sections"
+            className="w-48 shrink-0 border-r border-slate-800 bg-[#0d1420]/70 p-2.5 space-y-1 overflow-y-auto"
+          >
+            {SETTINGS_SECTIONS.map(({ id, labelKey, Icon }) => {
+              const isActive = activeSection === id
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => scrollToSection(id)}
+                  className={`w-full px-3 py-2 rounded-lg border text-left text-xs flex items-center gap-2 transition ${
+                    isActive
+                      ? 'bg-sky-500/15 border-sky-500/40 text-sky-300 font-semibold'
+                      : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                  }`}
+                >
+                  <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-sky-400' : 'text-slate-500'}`} />
+                  <span className="truncate">{t(settings.language, labelKey)}</span>
+                </button>
+              )
+            })}
+          </nav>
+
+          {/* Scrollable Settings Content */}
+          <div
+            ref={scrollContainerRef}
+            onScroll={handleContentScroll}
+            className="relative flex-1 min-w-0 p-5 pb-[55vh] space-y-7 overflow-y-auto custom-scroll text-xs"
+          >
+          {/* Section 1: Map Providers */}
+          <section
+            ref={(el) => {
+              sectionRefs.current.map = el
+            }}
+            className="space-y-3"
+          >
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-300 pb-2 border-b border-slate-800 flex items-center gap-1.5">
+              <Globe2 className="w-3.5 h-3.5 text-sky-400" />
+              <span>{t(settings.language, 'settings.sections.map')}</span>
+            </h3>
+            <div
+              role="radiogroup"
+              aria-label={t(settings.language, 'mapProviders.sectionTitle')}
+              className="space-y-2"
+            >
               {MAP_PROVIDER_LIST.map((provider) => {
                 const active = settings.mapProvider === provider.id
+                const status = getProviderStatus(provider.id)
+                const badgeClass =
+                  status.badgeTone === 'emerald'
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : status.badgeTone === 'amber'
+                      ? 'bg-amber-500/15 text-amber-300'
+                      : 'bg-slate-800 text-slate-400'
+
                 return (
-                  <button
+                  <div
                     key={provider.id}
-                    type="button"
-                    onClick={() => void updateSettings({ mapProvider: provider.id })}
-                    className={`p-3 rounded-xl border text-left transition ${
+                    className={`rounded-xl border transition overflow-hidden ${
                       active
                         ? 'border-sky-500 bg-sky-500/10'
                         : 'border-slate-800 bg-slate-900/60 hover:border-slate-700'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-slate-100">
-                        {t(settings.language, provider.labelKey)}
-                      </span>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => void updateSettings({ mapProvider: provider.id })}
+                      className="w-full p-3 text-left flex items-start gap-2.5"
+                    >
                       <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
-                          provider.requiresApiKey
-                            ? 'bg-amber-500/15 text-amber-300'
-                            : 'bg-emerald-500/15 text-emerald-300'
+                        className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition ${
+                          active ? 'border-sky-400 bg-sky-500/15' : 'border-slate-600 bg-slate-950'
                         }`}
                       >
-                        {t(
-                          settings.language,
-                          provider.requiresApiKey ? 'mapProviders.requiresKeyBadge' : 'mapProviders.keylessBadge'
-                        )}
+                        {active && <span className="w-2 h-2 rounded-full bg-sky-400" />}
                       </span>
-                    </div>
-                    <p className="mt-1 text-[11px] text-slate-400 leading-snug">
-                      {t(settings.language, provider.descriptionKey)}
-                    </p>
-                  </button>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-100">
+                            {t(settings.language, provider.labelKey)}
+                          </span>
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono shrink-0 ${badgeClass}`}>
+                            {status.badgeLabel}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-slate-400 leading-snug">
+                          {t(settings.language, provider.descriptionKey)}
+                        </p>
+                      </div>
+                    </button>
+
+                    {active && provider.id === 'google' && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault()
+                          void handleSaveKey()
+                        }}
+                        className="px-3.5 pb-3.5 pt-2.5 border-t border-sky-500/20 bg-slate-950/40 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <label
+                            htmlFor="google-maps-api-key"
+                            className="text-[11px] font-medium text-slate-300 flex items-center gap-1.5"
+                          >
+                            <KeyRound className="w-3.5 h-3.5 text-sky-400" />
+                            <span>{t(settings.language, 'mapProviders.google.keyLabel')}</span>
+                          </label>
+                          {status.sourceLabel && (
+                            <span className="text-[10px] font-mono text-slate-400">{status.sourceLabel}</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            id="google-maps-api-key"
+                            type="password"
+                            value={apiKeyInput}
+                            onChange={(e) => setApiKeyInput(e.target.value)}
+                            placeholder={t(
+                              settings.language,
+                              settings.hasGoogleMapsKey
+                                ? 'mapProviders.google.keyConfiguredPlaceholder'
+                                : 'mapProviders.google.keyPlaceholder'
+                            )}
+                            className="flex-1 min-w-0 h-8 px-3 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 focus:outline-none focus:border-sky-500"
+                          />
+                          <button
+                            type="submit"
+                            disabled={!apiKeyInput.trim()}
+                            className="h-8 px-3 rounded-lg bg-sky-500 text-slate-950 font-semibold hover:bg-sky-400 disabled:opacity-40 disabled:hover:bg-sky-500 shrink-0 transition"
+                          >
+                            {t(settings.language, 'common.save')}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {active && provider.id === 'arcgis' && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault()
+                          void handleSaveArcGisKey()
+                        }}
+                        className="px-3.5 pb-3.5 pt-2.5 border-t border-sky-500/20 bg-slate-950/40 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <label
+                            htmlFor="arcgis-api-key"
+                            className="text-[11px] font-medium text-slate-300 flex items-center gap-1.5"
+                          >
+                            <KeyRound className="w-3.5 h-3.5 text-emerald-400" />
+                            <span>{t(settings.language, 'mapProviders.arcgis.keyLabel')}</span>
+                          </label>
+                          {status.sourceLabel && (
+                            <span className="text-[10px] font-mono text-slate-400">{status.sourceLabel}</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            id="arcgis-api-key"
+                            type="password"
+                            value={arcGisKeyInput}
+                            onChange={(e) => setArcGisKeyInput(e.target.value)}
+                            placeholder={t(
+                              settings.language,
+                              settings.hasArcGisKey
+                                ? 'mapProviders.arcgis.keyConfiguredPlaceholder'
+                                : 'mapProviders.arcgis.keyPlaceholder'
+                            )}
+                            className="flex-1 min-w-0 h-8 px-3 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 focus:outline-none focus:border-sky-500"
+                          />
+                          <button
+                            type="submit"
+                            disabled={!arcGisKeyInput.trim()}
+                            className="h-8 px-3 rounded-lg bg-sky-500 text-slate-950 font-semibold hover:bg-sky-400 disabled:opacity-40 disabled:hover:bg-sky-500 shrink-0 transition"
+                          >
+                            {t(settings.language, 'common.save')}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {active && provider.id === 'amap' && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault()
+                          void handleSaveAmapCredentials()
+                        }}
+                        className="px-3.5 pb-3.5 pt-2.5 border-t border-sky-500/20 bg-slate-950/40 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium text-slate-300 flex items-center gap-1.5">
+                            <KeyRound className="w-3.5 h-3.5 text-cyan-400" />
+                            <span>
+                              {t(settings.language, 'mapProviders.amap.keyLabel')} &amp;{' '}
+                              {t(settings.language, 'mapProviders.amap.securityCodeLabel')}
+                            </span>
+                          </span>
+                          {status.sourceLabel && (
+                            <span className="text-[10px] font-mono text-slate-400">{status.sourceLabel}</span>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div className="space-y-1">
+                            <label htmlFor="amap-api-key" className="block text-[10px] text-slate-400">
+                              {t(settings.language, 'mapProviders.amap.keyLabel')}
+                            </label>
+                            <input
+                              id="amap-api-key"
+                              type="password"
+                              value={amapKeyInput}
+                              onChange={(e) => setAmapKeyInput(e.target.value)}
+                              placeholder={t(
+                                settings.language,
+                                settings.hasAmapKey
+                                  ? 'mapProviders.amap.keyConfiguredPlaceholder'
+                                  : 'mapProviders.amap.keyPlaceholder'
+                              )}
+                              className="w-full h-8 px-3 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 focus:outline-none focus:border-sky-500"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label htmlFor="amap-security-code" className="block text-[10px] text-slate-400">
+                              {t(settings.language, 'mapProviders.amap.securityCodeLabel')}
+                            </label>
+                            <div className="flex items-center gap-2">
+                              <input
+                                id="amap-security-code"
+                                type="password"
+                                value={amapSecInput}
+                                onChange={(e) => setAmapSecInput(e.target.value)}
+                                placeholder={t(
+                                  settings.language,
+                                  settings.hasAmapSecurityCode
+                                    ? 'mapProviders.amap.securityCodeConfiguredPlaceholder'
+                                    : 'mapProviders.amap.securityCodePlaceholder'
+                                )}
+                                className="flex-1 min-w-0 h-8 px-3 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 focus:outline-none focus:border-sky-500"
+                              />
+                              <button
+                                type="submit"
+                                disabled={!amapKeyInput.trim() && !amapSecInput.trim()}
+                                className="h-8 px-3 rounded-lg bg-sky-500 text-slate-950 font-semibold hover:bg-sky-400 disabled:opacity-40 disabled:hover:bg-sky-500 shrink-0 transition"
+                              >
+                                {t(settings.language, 'common.save')}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </form>
+                    )}
+                  </div>
                 )
               })}
             </div>
-          </div>
-
-          {/* Google Maps API Key (Windows DPAPI encrypted) */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-slate-200 flex items-center gap-1.5">
-                <KeyRound className="w-4 h-4 text-sky-400" />
-                <span>Google Maps Platform API Key</span>
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-mono text-[10px]">
-                {settings.googleMapsKeySource === 'settings'
-                  ? 'Encrypted (DPAPI)'
-                  : settings.googleMapsKeySource === 'env'
-                    ? 'Loaded from .env.local'
-                    : 'Not Configured'}
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="password"
-                value={apiKeyInput}
-                onChange={(e) => setApiKeyInput(e.target.value)}
-                placeholder={
-                  settings.hasGoogleMapsKey
-                    ? '•••••••••••••••••••• (Enter new key to override)'
-                    : 'Paste your Google Maps API key...'
-                }
-                className="flex-1 h-8 px-3 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 focus:outline-none focus:border-sky-500"
-              />
-              <button
-                onClick={() => void handleSaveKey()}
-                className="h-8 px-3 rounded-lg bg-sky-500 text-slate-950 font-semibold hover:bg-sky-400"
-              >
-                Save Key
-              </button>
-            </div>
-            <p className="text-[11px] text-slate-400 flex items-center gap-1">
+            <p className="text-[11px] text-slate-400 flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span>Stored encrypted locally via Electron safeStorage. Never committed to Git.</span>
+              <span>{t(settings.language, 'mapProviders.safeStorageNote')}</span>
             </p>
-          </div>
+          </section>
 
-          {/* ArcGIS Location Platform API Key (OS safeStorage encrypted) */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-slate-200 flex items-center gap-1.5">
-                <KeyRound className="w-4 h-4 text-emerald-400" />
-                <span>ArcGIS Location Platform API Key</span>
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-mono text-[10px]">
-                {settings.arcGisKeySource === 'settings'
-                  ? 'Encrypted (safeStorage)'
-                  : settings.arcGisKeySource === 'env'
-                    ? 'Loaded from .env.local'
-                    : 'Not Configured'}
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="password"
-                value={arcGisKeyInput}
-                onChange={(e) => setArcGisKeyInput(e.target.value)}
-                placeholder={
-                  settings.hasArcGisKey
-                    ? '•••••••••••••••••••• (Enter new key to override)'
-                    : 'Paste your ArcGIS API key...'
-                }
-                className="flex-1 h-8 px-3 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 focus:outline-none focus:border-sky-500"
-              />
-              <button
-                onClick={() => void handleSaveArcGisKey()}
-                className="h-8 px-3 rounded-lg bg-sky-500 text-slate-950 font-semibold hover:bg-sky-400"
-              >
-                Save Key
-              </button>
-            </div>
-            <p className="text-[11px] text-slate-400 flex items-center gap-1">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span>Stored encrypted locally via Electron safeStorage. Used only when ArcGIS Online (BYOK) is selected.</span>
-            </p>
-          </div>
-
-          {/* AMap (高德地图) Web JS API v2 Key & Security JS Code */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-slate-200 flex items-center gap-1.5">
-                <KeyRound className="w-4 h-4 text-cyan-400" />
-                <span>{settings.language === 'zh' ? '高德地图 Web 端 JS API Key 与安全密钥' : 'AMap JS API v2 Key & Security Code'}</span>
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-mono text-[10px]">
-                {settings.hasAmapKey && settings.hasAmapSecurityCode
-                  ? settings.amapKeySource === 'settings' || settings.amapSecurityCodeSource === 'settings'
-                    ? 'Encrypted (safeStorage)'
-                    : 'Loaded from .env.local'
-                  : settings.hasAmapKey || settings.hasAmapSecurityCode
-                    ? 'Incomplete'
-                    : 'Not Configured'}
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input
-                type="password"
-                value={amapKeyInput}
-                onChange={(e) => setAmapKeyInput(e.target.value)}
-                placeholder={
-                  settings.hasAmapKey
-                    ? '•••••••••••• (New AMap Key)'
-                    : settings.language === 'zh'
-                      ? '粘贴高德 Web 端 Key...'
-                      : 'Paste AMap Web JS API Key...'
-                }
-                className="h-8 px-3 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 focus:outline-none focus:border-sky-500"
-              />
-              <div className="flex items-center gap-2">
-                <input
-                  type="password"
-                  value={amapSecInput}
-                  onChange={(e) => setAmapSecInput(e.target.value)}
-                  placeholder={
-                    settings.hasAmapSecurityCode
-                      ? '•••••••••••• (New securityJsCode)'
-                      : settings.language === 'zh'
-                        ? '粘贴安全密钥 (securityJsCode)...'
-                        : 'Paste securityJsCode...'
-                  }
-                  className="flex-1 min-w-0 h-8 px-3 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 focus:outline-none focus:border-sky-500"
-                />
-                <button
-                  onClick={() => void handleSaveAmapCredentials()}
-                  className="h-8 px-3 rounded-lg bg-sky-500 text-slate-950 font-semibold hover:bg-sky-400 shrink-0"
-                >
-                  Save
-                </button>
-              </div>
-            </div>
-            <p className="text-[11px] text-slate-400 flex items-center gap-1">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span>
-                {settings.language === 'zh'
-                  ? '使用 Electron safeStorage 本地加密保存。仅在选择高德地图时使用（需同时配置 Key 与安全密钥）。'
-                  : 'Stored encrypted locally via Electron safeStorage. Requires both AMap Web JS API Key and securityJsCode.'}
-              </span>
-            </p>
-          </div>
+          {/* Section 2: Import & Media Library */}
+          <section
+            ref={(el) => {
+              sectionRefs.current.library = el
+            }}
+            className="space-y-4"
+          >
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-300 pb-2 border-b border-slate-800 flex items-center gap-1.5">
+              <FolderOpen className="w-3.5 h-3.5 text-sky-400" />
+              <span>{t(settings.language, 'settings.sections.library')}</span>
+            </h3>
 
           {/* Library Roots */}
           <div className="space-y-2">
@@ -391,9 +616,19 @@ export const SettingsModal: React.FC = () => {
               </select>
             </div>
           </div>
+          </section>
 
-          {/* Default Full-Screen Video Source */}
-          <div className="space-y-2 pt-2 border-t border-slate-800">
+          {/* Section 3: Video */}
+          <section
+            ref={(el) => {
+              sectionRefs.current.video = el
+            }}
+            className="space-y-3"
+          >
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-300 pb-2 border-b border-slate-800 flex items-center gap-1.5">
+              <Film className="w-3.5 h-3.5 text-sky-400" />
+              <span>{t(settings.language, 'settings.sections.video')}</span>
+            </h3>
             <div className="flex items-center justify-between gap-3">
               <div>
                 <div className="font-semibold text-slate-200">Default Full-Screen Video Source</div>
@@ -424,10 +659,22 @@ export const SettingsModal: React.FC = () => {
                 </button>
               </div>
             </div>
-          </div>
+          </section>
 
-          {/* Virtual Tags Display */}
-          <div className="space-y-2 pt-2 border-t border-slate-800">
+          {/* Section 4: Display */}
+          <section
+            ref={(el) => {
+              sectionRefs.current.display = el
+            }}
+            className="space-y-4"
+          >
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-300 pb-2 border-b border-slate-800 flex items-center gap-1.5">
+              <Monitor className="w-3.5 h-3.5 text-sky-400" />
+              <span>{t(settings.language, 'settings.sections.display')}</span>
+            </h3>
+
+            {/* Virtual Tags Display */}
+            <div className="space-y-2">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <div className="font-semibold text-slate-200">
@@ -598,6 +845,8 @@ export const SettingsModal: React.FC = () => {
                 简体中文
               </button>
             </div>
+          </div>
+          </section>
           </div>
         </div>
       </div>

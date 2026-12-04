@@ -1,6 +1,7 @@
 {
   "common": {
     "all": "All",
+    "save": "Save",
     "close": "Close",
     "cancel": "Cancel",
     "dismiss": "Dismiss",
@@ -106,6 +107,14 @@
     "sectionTitle": "Map Provider",
     "requiresKeyBadge": "BYOK",
     "keylessBadge": "Keyless",
+    "statusReady": "Keyless · Ready",
+    "statusConfigured": "Configured",
+    "statusIncomplete": "Incomplete",
+    "statusKeyRequired": "Key Required",
+    "sourceEncrypted": "Encrypted (safeStorage)",
+    "sourceEnv": "Loaded from .env.local",
+    "sourceNone": "Not Configured",
+    "safeStorageNote": "API keys are stored encrypted locally via OS safeStorage and never committed to Git.",
     "openSettingsSwitchProvider": "Open Settings to Switch Provider",
     "osm": {
       "label": "OpenStreetMap (OpenFreeMap)",
@@ -114,6 +123,9 @@
     "google": {
       "label": "Google Maps (BYOK)",
       "description": "Photorealistic 3D tiles & Google Satellite imagery using your own API key.",
+      "keyLabel": "Google Maps Platform API Key",
+      "keyPlaceholder": "Paste your Google Maps API key...",
+      "keyConfiguredPlaceholder": "•••••••••••••••••••• (Enter new key to override)",
       "noKeyTitle": "Google Maps API Key Not Configured",
       "noKeyDesc": "Add your Google Maps API key in Settings, or switch the map provider to OpenStreetMap (no key required).",
       "errorTitle": "Google Maps Failed to Load",
@@ -122,6 +134,9 @@
     "arcgis": {
       "label": "ArcGIS Online (BYOK)",
       "description": "2D Esri World Imagery, Topo, Hybrid & Streets using your ArcGIS API key.",
+      "keyLabel": "ArcGIS Location Platform API Key",
+      "keyPlaceholder": "Paste your ArcGIS API key...",
+      "keyConfiguredPlaceholder": "•••••••••••••••••••• (Enter new key to override)",
       "noKeyTitle": "ArcGIS API Key Not Configured",
       "noKeyDesc": "Add your ArcGIS Location Platform API key in Settings, or switch the map provider to OpenStreetMap (no key required).",
       "errorTitle": "ArcGIS Maps Failed to Load",
@@ -130,6 +145,12 @@
     "amap": {
       "label": "AMap / Gaode (BYOK)",
       "description": "China-aligned GCJ-02 Satellite, Hybrid & 3D vector streets using your AMap JS API v2 key & security code.",
+      "keyLabel": "Web JS API Key",
+      "keyPlaceholder": "Paste AMap Web JS API Key...",
+      "keyConfiguredPlaceholder": "•••••••••••• (New AMap Key)",
+      "securityCodeLabel": "Security Code (securityJsCode)",
+      "securityCodePlaceholder": "Paste securityJsCode...",
+      "securityCodeConfiguredPlaceholder": "•••••••••••• (New securityJsCode)",
       "noKeyTitle": "AMap Credentials Not Configured",
       "noKeyDesc": "Add both your AMap Web JS API Key and securityJsCode in Settings, or switch the map provider to OpenStreetMap.",
       "errorTitle": "AMap Failed to Load",
@@ -236,6 +257,15 @@
     },
     "notes": {
       "fs-prev-next": "Photos also support ← / →"
+    }
+  },
+  "settings": {
+    "title": "Preference",
+    "sections": {
+      "map": "Map Providers",
+      "library": "Import & Media Library",
+      "video": "Video",
+      "display": "Display"
     }
   }
 }

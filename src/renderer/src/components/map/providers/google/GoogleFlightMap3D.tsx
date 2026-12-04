@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { useApiIsLoaded } from '@vis.gl/react-google-maps'
 import { AlertTriangle, Compass, Loader2 } from 'lucide-react'
-import { useAppStore } from '../store/useAppStore'
-import { CLIP_PALETTE, projectCoord, sampleTrackAtTime } from '../utils/format'
-import { getSmoothPlaybackTime, isPlaybackActive, subscribePlaybackClock } from '../utils/playbackClock'
+import { useAppStore } from '../../../../store/useAppStore'
+import { CLIP_PALETTE, projectCoord, sampleTrackAtTime } from '../../../../utils/format'
+import { getSmoothPlaybackTime, isPlaybackActive, subscribePlaybackClock } from '../../../../utils/playbackClock'
 import type { MediaBundle, TelemetryPoint } from '@shared/types'
 
 interface Props {

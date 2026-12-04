@@ -3,7 +3,7 @@ import path from 'path'
 import crypto from 'crypto'
 import { app, safeStorage } from 'electron'
 import dotenv from 'dotenv'
-import type { AppSettings, LibraryRoot } from '@shared/types'
+import type { AppSettings, LibraryRoot, MapProviderId } from '@shared/types'
 
 interface StoredConfig {
   libraryRoots: LibraryRoot[]
@@ -16,7 +16,9 @@ interface StoredConfig {
   showTagPlace: boolean
   language: 'en' | 'zh'
   coordSystem: 'wgs84' | 'gcj02'
+  mapProvider?: MapProviderId
   encryptedGoogleMapsKey?: string
+  encryptedArcGisKey?: string
 }
 
 const DEFAULT_SAMPLE_DIR = 'D:\\Media\\DJI Mavic 4 Pro'
@@ -25,6 +27,7 @@ export class SettingsService {
   private configPath: string
   private config: StoredConfig
   private envKey: string = ''
+  private envArcGisKey: string = ''
 
   constructor() {
     this.configPath = path.join(app.getPath('userData'), 'config.json')
@@ -42,6 +45,10 @@ export class SettingsService {
       if (fs.existsSync(file)) {
         const parsed = dotenv.parse(fs.readFileSync(file))
         const key = (parsed.VITE_GOOGLE_MAPS_API_KEY || parsed.GOOGLE_MAPS_API_KEY || '').trim()
+        const arcKey = (parsed.VITE_ARCGIS_API_KEY || parsed.ARCGIS_API_KEY || '').trim()
+        if (arcKey && !this.envArcGisKey) {
+          this.envArcGisKey = arcKey
+        }
         if (key) {
           this.envKey = key
           return
@@ -49,6 +56,9 @@ export class SettingsService {
       }
     }
     this.envKey = (process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '').trim()
+    if (!this.envArcGisKey) {
+      this.envArcGisKey = (process.env.VITE_ARCGIS_API_KEY || process.env.ARCGIS_API_KEY || '').trim()
+    }
   }
 
   private defaultRoots(): LibraryRoot[] {
@@ -131,6 +141,32 @@ export class SettingsService {
     this.saveConfig()
   }
 
+  public getArcGisApiKey(): string {
+    if (this.config.encryptedArcGisKey) {
+      try {
+        if (safeStorage.isEncryptionAvailable()) {
+          const buf = Buffer.from(this.config.encryptedArcGisKey, 'base64')
+          const decrypted = safeStorage.decryptString(buf).trim()
+          if (decrypted) return decrypted
+        }
+      } catch {
+        // Fallback to env key
+      }
+    }
+    return this.envArcGisKey
+  }
+
+  public setArcGisApiKey(rawKey: string): void {
+    const cleaned = rawKey.trim()
+    if (!cleaned) {
+      delete this.config.encryptedArcGisKey
+    } else if (safeStorage.isEncryptionAvailable()) {
+      const encrypted = safeStorage.encryptString(cleaned)
+      this.config.encryptedArcGisKey = encrypted.toString('base64')
+    }
+    this.saveConfig()
+  }
+
   public getSettings(): AppSettings {
     const hasSettingsKey = Boolean(this.config.encryptedGoogleMapsKey)
     const hasEnvKey = Boolean(this.envKey)
@@ -139,6 +175,14 @@ export class SettingsService {
       : hasEnvKey
         ? 'env'
         : 'none'
+    const hasArcSettingsKey = Boolean(this.config.encryptedArcGisKey)
+    const hasArcEnvKey = Boolean(this.envArcGisKey)
+    const arcGisKeySource: AppSettings['arcGisKeySource'] = hasArcSettingsKey
+      ? 'settings'
+      : hasArcEnvKey
+        ? 'env'
+        : 'none'
+    const defaultProvider: MapProviderId = hasSettingsKey || hasEnvKey ? 'google' : 'osm'
 
     return {
       libraryRoots: this.config.libraryRoots,
@@ -151,12 +195,17 @@ export class SettingsService {
       showTagPlace: this.config.showTagPlace !== false,
       language: this.config.language,
       coordSystem: this.config.coordSystem,
+      mapProvider: this.config.mapProvider || defaultProvider,
       hasGoogleMapsKey: hasSettingsKey || hasEnvKey,
-      googleMapsKeySource: keySource
+      googleMapsKeySource: keySource,
+      hasArcGisKey: hasArcSettingsKey || hasArcEnvKey,
+      arcGisKeySource
     }
   }
 
-  public updateSettings(patch: Partial<Omit<AppSettings, 'hasGoogleMapsKey' | 'googleMapsKeySource'>>): AppSettings {
+  public updateSettings(
+    patch: Partial<Omit<AppSettings, 'hasGoogleMapsKey' | 'googleMapsKeySource' | 'hasArcGisKey' | 'arcGisKeySource'>>
+  ): AppSettings {
     this.config = {
       ...this.config,
       ...patch

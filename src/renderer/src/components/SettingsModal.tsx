@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
-import { FolderPlus, KeyRound, ShieldCheck, Trash2, X } from 'lucide-react'
+import { FolderPlus, Globe2, KeyRound, ShieldCheck, Trash2, X } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
+import { MAP_PROVIDER_LIST } from './map/registry'
 import type { OrganizationMode } from '@shared/types'
 
 export const SettingsModal: React.FC = () => {
@@ -10,11 +11,13 @@ export const SettingsModal: React.FC = () => {
     setSettingsOpen,
     updateSettings,
     saveGoogleMapsKey,
+    saveArcGisKey,
     rescanAll,
     showToast
   } = useAppStore()
 
   const [apiKeyInput, setApiKeyInput] = useState('')
+  const [arcGisKeyInput, setArcGisKeyInput] = useState('')
   const [addingRoot, setAddingRoot] = useState(false)
 
   if (!settingsOpen || !settings) return null
@@ -45,6 +48,12 @@ export const SettingsModal: React.FC = () => {
     setApiKeyInput('')
   }
 
+  const handleSaveArcGisKey = async (): Promise<void> => {
+    if (!arcGisKeyInput.trim()) return
+    await saveArcGisKey(arcGisKeyInput)
+    setArcGisKeyInput('')
+  }
+
   const handlePickImportDest = async (): Promise<void> => {
     const picked = await window.droneMate.pickFolder()
     if (picked) {
@@ -66,6 +75,55 @@ export const SettingsModal: React.FC = () => {
         </div>
 
         <div className="p-5 space-y-5 overflow-y-auto custom-scroll text-xs">
+          {/* Map Provider Selection */}
+          <div className="space-y-2">
+            <span className="font-semibold text-slate-200 flex items-center gap-1.5">
+              <Globe2 className="w-4 h-4 text-sky-400" />
+              <span>{settings.language === 'zh' ? '地图数据源' : 'Map Provider'}</span>
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {MAP_PROVIDER_LIST.map((provider) => {
+                const active = settings.mapProvider === provider.id
+                return (
+                  <button
+                    key={provider.id}
+                    type="button"
+                    onClick={() => void updateSettings({ mapProvider: provider.id })}
+                    className={`p-3 rounded-xl border text-left transition ${
+                      active
+                        ? 'border-sky-500 bg-sky-500/10'
+                        : 'border-slate-800 bg-slate-900/60 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-100">
+                        {settings.language === 'zh' ? provider.labelZh : provider.label}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
+                          provider.requiresApiKey
+                            ? 'bg-amber-500/15 text-amber-300'
+                            : 'bg-emerald-500/15 text-emerald-300'
+                        }`}
+                      >
+                        {provider.requiresApiKey
+                          ? settings.language === 'zh'
+                            ? '需要 Key'
+                            : 'BYOK'
+                          : settings.language === 'zh'
+                            ? '免 Key'
+                            : 'Keyless'}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-400 leading-snug">
+                      {settings.language === 'zh' ? provider.descriptionZh : provider.description}
+                    </p>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
           {/* Google Maps API Key (Windows DPAPI encrypted) */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
@@ -102,7 +160,47 @@ export const SettingsModal: React.FC = () => {
             </div>
             <p className="text-[11px] text-slate-400 flex items-center gap-1">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span>Stored encrypted locally via Electron safeStorage (Windows DPAPI). Never committed to Git.</span>
+              <span>Stored encrypted locally via Electron safeStorage. Never committed to Git.</span>
+            </p>
+          </div>
+
+          {/* ArcGIS Location Platform API Key (OS safeStorage encrypted) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-slate-200 flex items-center gap-1.5">
+                <KeyRound className="w-4 h-4 text-emerald-400" />
+                <span>ArcGIS Location Platform API Key</span>
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-mono text-[10px]">
+                {settings.arcGisKeySource === 'settings'
+                  ? 'Encrypted (safeStorage)'
+                  : settings.arcGisKeySource === 'env'
+                    ? 'Loaded from .env.local'
+                    : 'Not Configured'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="password"
+                value={arcGisKeyInput}
+                onChange={(e) => setArcGisKeyInput(e.target.value)}
+                placeholder={
+                  settings.hasArcGisKey
+                    ? '•••••••••••••••••••• (Enter new key to override)'
+                    : 'Paste your ArcGIS API key...'
+                }
+                className="flex-1 h-8 px-3 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 focus:outline-none focus:border-sky-500"
+              />
+              <button
+                onClick={() => void handleSaveArcGisKey()}
+                className="h-8 px-3 rounded-lg bg-sky-500 text-slate-950 font-semibold hover:bg-sky-400"
+              >
+                Save Key
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-400 flex items-center gap-1">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>Stored encrypted locally via Electron safeStorage. Used only when ArcGIS Online (BYOK) is selected.</span>
             </p>
           </div>
 

@@ -60,6 +60,7 @@ interface AppState {
   // Core Data
   settings: AppSettings | null
   googleMapsKey: string
+  arcGisKey: string
   bundles: MediaBundle[]
   pois: PoiCluster[]
   tree: FolderTreeNode[]
@@ -154,6 +155,7 @@ interface AppState {
   setScanProgress: (ev: ScanProgressEvent | null) => void
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>
   saveGoogleMapsKey: (key: string) => Promise<void>
+  saveArcGisKey: (key: string) => Promise<void>
   showToast: (msg: string, variant?: 'info' | 'warning') => void
   applyFolderRefresh: (snapshot: {
     folderPath: string
@@ -171,6 +173,7 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null
 export const useAppStore = create<AppState>((set, get) => ({
   settings: null,
   googleMapsKey: '',
+  arcGisKey: '',
   bundles: [],
   pois: [],
   tree: [],
@@ -282,10 +285,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   bootstrap: async () => {
-    const [mediaBaseUrl, settings, googleMapsKey, cat, drives] = await Promise.all([
+    const [mediaBaseUrl, settings, googleMapsKey, arcGisKey, cat, drives] = await Promise.all([
       window.droneMate.getMediaBaseUrl(),
       window.droneMate.getSettings(),
       window.droneMate.getGoogleMapsKey(),
+      window.droneMate.getArcGisKey(),
       window.droneMate.getCatalog(),
       window.droneMate.listDrives()
     ])
@@ -325,6 +329,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       settings: mergedSettings,
       googleMapsKey,
+      arcGisKey,
       bundles: cat.bundles,
       pois: cat.pois,
       tree: cat.tree,
@@ -737,6 +742,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     const updated = await window.droneMate.setGoogleMapsKey(key)
     const freshKey = await window.droneMate.getGoogleMapsKey()
     set({ settings: updated, googleMapsKey: freshKey })
-    get().showToast('Google Maps API key saved securely (Windows DPAPI)')
+    get().showToast('Google Maps API key saved securely (OS safeStorage)')
+  },
+
+  saveArcGisKey: async (key) => {
+    const updated = await window.droneMate.setArcGisKey(key)
+    const freshKey = await window.droneMate.getArcGisKey()
+    set({ settings: updated, arcGisKey: freshKey })
+    get().showToast('ArcGIS API key saved securely (OS safeStorage)')
   }
 }))

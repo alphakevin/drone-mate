@@ -19,6 +19,8 @@ export interface DroneMateApi {
   getSettings: () => Promise<AppSettings>
   getGoogleMapsKey: () => Promise<string>
   setGoogleMapsKey: (key: string) => Promise<AppSettings>
+  getArcGisKey: () => Promise<string>
+  setArcGisKey: (key: string) => Promise<AppSettings>
   updateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>
   pickFolder: () => Promise<string | null>
   addRoot: (dirPath: string, readOnly: boolean, deviceName?: string) => Promise<{ settings: AppSettings; indexedCount: number }>
@@ -72,6 +74,8 @@ const api: DroneMateApi = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   getGoogleMapsKey: () => ipcRenderer.invoke('settings:getGoogleMapsKey'),
   setGoogleMapsKey: (key) => ipcRenderer.invoke('settings:setGoogleMapsKey', key),
+  getArcGisKey: () => ipcRenderer.invoke('settings:getArcGisKey'),
+  setArcGisKey: (key) => ipcRenderer.invoke('settings:setArcGisKey', key),
   updateSettings: (patch) => ipcRenderer.invoke('settings:update', patch),
   pickFolder: () => ipcRenderer.invoke('settings:pickFolder'),
   addRoot: (dirPath, readOnly, deviceName) => ipcRenderer.invoke('settings:addRoot', dirPath, readOnly, deviceName),

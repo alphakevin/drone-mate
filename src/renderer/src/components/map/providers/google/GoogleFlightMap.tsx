@@ -1,257 +1,25 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { APIProvider, Map as GoogleMap, useMap, useMapsLibrary } from '@vis.gl/react-google-maps'
-import { KeyRound, MapPin } from 'lucide-react'
-import { useAppStore } from '../store/useAppStore'
-import { t } from '../i18n'
-import { CLIP_PALETTE, projectCoord, sampleTrackAtTime } from '../utils/format'
+import { AlertTriangle, KeyRound, Settings } from 'lucide-react'
+import { useAppStore } from '../../../../store/useAppStore'
+import { t } from '../../../../i18n'
+import { CLIP_PALETTE, projectCoord, sampleTrackAtTime } from '../../../../utils/format'
 import { GoogleFlightMap3D } from './GoogleFlightMap3D'
-import type { CoordSystem, MediaBundle, PoiCluster, TelemetryPoint } from '@shared/types'
+import { BubbleHoverCard } from '../../shared/BubbleHoverCard'
+import {
+  buildBubbleSvgIcon,
+  buildFovPolygon,
+  clusterPoisForZoom,
+  computeSinglePoiFocusZoom
+} from '../../shared/mapUtils'
+import type { FlightMapProps, HoveredBubbleInfo } from '../../types'
+import type { MediaBundle, TelemetryPoint } from '@shared/types'
 
 interface MapOverlayProps {
   visibleBundles: MediaBundle[]
   activeBundle: MediaBundle | null
   initialZoom: number
   onHoverBubble: (info: HoveredBubbleInfo | null) => void
-}
-
-interface ScreenBubble {
-  id: string
-  lat: number
-  lng: number
-  members: PoiCluster[]
-  totalMedia: number
-  totalVideos: number
-  totalPhotos: number
-  maxAbsAlt: number
-  hasActivePoi: boolean
-}
-
-interface HoveredBubbleInfo {
-  bubble: ScreenBubble
-  x: number
-  y: number
-}
-
-// Client-side cache of reverse-geocoded city/county/scene names (persisted in SQLite too)
-const placeNameCache = new Map<string, string>()
-
-function cleanSceneName(folderName: string): string {
-  return folderName.replace(/^\d{4}-?\d{2}-?\d{2}\s+/, '').trim() || folderName
-}
-
-function destPoint(lat: number, lng: number, bearingDeg: number, distMeters: number): { lat: number; lng: number } {
-  const R = 6378137
-  const brng = (bearingDeg * Math.PI) / 180
-  const lat1 = (lat * Math.PI) / 180
-  const lng1 = (lng * Math.PI) / 180
-  const lat2 = Math.asin(
-    Math.sin(lat1) * Math.cos(distMeters / R) + Math.cos(lat1) * Math.sin(distMeters / R) * Math.cos(brng)
-  )
-  const lng2 =
-    lng1 +
-    Math.atan2(
-      Math.sin(brng) * Math.sin(distMeters / R) * Math.cos(lat1),
-      Math.cos(distMeters / R) - Math.sin(lat1) * Math.sin(lat2)
-    )
-  return { lat: (lat2 * 180) / Math.PI, lng: (lng2 * 180) / Math.PI }
-}
-
-function buildFovPolygon(lat: number, lng: number, headingDeg: number, focalLength?: number): Array<{ lat: number; lng: number }> {
-  const halfAngle = focalLength && focalLength >= 140 ? 11 : focalLength && focalLength >= 60 ? 20 : 34
-  const radius = focalLength && focalLength >= 140 ? 140 : focalLength && focalLength >= 60 ? 105 : 80
-  const pts: Array<{ lat: number; lng: number }> = [{ lat, lng }]
-  for (let a = -halfAngle; a <= halfAngle; a += halfAngle / 3) {
-    pts.push(destPoint(lat, lng, headingDeg + a, radius))
-  }
-  pts.push({ lat, lng })
-  return pts
-}
-
-/**
- * Web Mercator projection into pixel space at a given Google Maps zoom level.
- */
-function latLngToWorldPx(lat: number, lng: number, zoom: number): { x: number; y: number } {
-  const scale = 256 * Math.pow(2, zoom)
-  const x = ((lng + 180) / 360) * scale
-  const sinLat = Math.sin((lat * Math.PI) / 180)
-  const clampedSin = Math.max(-0.9999, Math.min(0.9999, sinLat))
-  const y = (0.5 - Math.log((1 + clampedSin) / (1 - clampedSin)) / (4 * Math.PI)) * scale
-  return { x, y }
-}
-
-/**
- * Screen-space agglomerative clustering (iPhone Photos Map style):
- * Merges POIs within `mergeRadiusPx` pixels at the current zoom level into larger bubbles;
- * automatically explodes them into smaller bubbles as you zoom in!
- */
-function clusterPoisForZoom(
-  pois: PoiCluster[],
-  zoom: number,
-  coordSystem: CoordSystem,
-  activePoiId: string | null,
-  mergeRadiusPx = 64
-): ScreenBubble[] {
-  const items = pois.map((poi) => {
-    const pos = projectCoord(poi.lat, poi.lng, coordSystem)
-    const px = latLngToWorldPx(pos.lat, pos.lng, zoom)
-    return { poi, pos, px }
-  })
-
-  // Sort larger POIs first so cluster anchors naturally center on major destinations
-  items.sort((a, b) => b.poi.videoCount + b.poi.photoCount - (a.poi.videoCount + a.poi.photoCount))
-
-  const clusters: Array<{
-    sumLat: number
-    sumLng: number
-    pxX: number
-    pxY: number
-    members: PoiCluster[]
-  }> = []
-
-  for (const item of items) {
-    let bestCluster: (typeof clusters)[number] | null = null
-    let bestDist = mergeRadiusPx
-
-    for (const c of clusters) {
-      const d = Math.hypot(item.px.x - c.pxX, item.px.y - c.pxY)
-      if (d <= bestDist) {
-        bestDist = d
-        bestCluster = c
-      }
-    }
-
-    if (bestCluster) {
-      bestCluster.members.push(item.poi)
-      bestCluster.sumLat += item.pos.lat
-      bestCluster.sumLng += item.pos.lng
-      const n = bestCluster.members.length
-      const newPx = latLngToWorldPx(bestCluster.sumLat / n, bestCluster.sumLng / n, zoom)
-      bestCluster.pxX = newPx.x
-      bestCluster.pxY = newPx.y
-    } else {
-      clusters.push({
-        sumLat: item.pos.lat,
-        sumLng: item.pos.lng,
-        pxX: item.px.x,
-        pxY: item.px.y,
-        members: [item.poi]
-      })
-    }
-  }
-
-  return clusters.map((c, idx) => {
-    const n = c.members.length
-    let totalVideos = 0
-    let totalPhotos = 0
-    let maxAbsAlt = 0
-    let hasActivePoi = false
-    for (const m of c.members) {
-      totalVideos += m.videoCount
-      totalPhotos += m.photoCount
-      if (m.maxAbsAlt > maxAbsAlt) maxAbsAlt = m.maxAbsAlt
-      if (m.id === activePoiId) hasActivePoi = true
-    }
-    return {
-      id: n === 1 ? c.members[0].id : `cluster_${idx}_${c.members[0].id}`,
-      lat: c.sumLat / n,
-      lng: c.sumLng / n,
-      members: c.members,
-      totalMedia: totalVideos + totalPhotos,
-      totalVideos,
-      totalPhotos,
-      maxAbsAlt,
-      hasActivePoi
-    }
-  })
-}
-
-/**
- * Computes a clean regional zoom level to focus a single POI spot (base zoom 12),
- * stepping up only if needed so it separates cleanly from neighboring POIs
- * and is never hidden inside a merged cluster bubble.
- */
-function computeSinglePoiFocusZoom(
-  pois: PoiCluster[],
-  targetPoi: PoiCluster,
-  coordSystem: CoordSystem,
-  mergeRadiusPx = 66
-): number {
-  let zoom = 12
-  while (zoom < 16) {
-    const bubbles = clusterPoisForZoom(pois, zoom, coordSystem, targetPoi.id, mergeRadiusPx)
-    const host = bubbles.find((b) => b.members.some((m) => m.id === targetPoi.id))
-    if (!host || host.members.length === 1) break
-    zoom++
-  }
-  return zoom
-}
-
-/**
- * Generates a crisp SVG circular bubble icon:
- * - Single POI: clean compact glowing dot (uncluttered, highlights cyan with double ring when active)
- * - Merged POIs (2+): larger concentric bubble scaled proportionally to merged POI count,
- *   showing the exact count of merged POIs centered inside (explodes on zoom-in!)
- */
-function buildBubbleSvgIcon(bubble: ScreenBubble): { url: string; size: number } {
-  const isMerged = bubble.members.length > 1
-
-  if (!isMerged) {
-    const coreR = bubble.hasActivePoi ? 11 : 8
-    const haloR = bubble.hasActivePoi ? 19 : 12
-    const size = haloR * 2 + 4
-    const cx = size / 2
-    const fill = bubble.hasActivePoi ? '#38bdf8' : '#0ea5e9'
-    const svg = bubble.hasActivePoi
-      ? `
-      <svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
-        <circle cx="${cx}" cy="${cx}" r="${haloR}" fill="${fill}" fill-opacity="0.24" stroke="${fill}" stroke-opacity="0.78" stroke-width="1.5"/>
-        <circle cx="${cx}" cy="${cx}" r="${coreR}" fill="${fill}" fill-opacity="0.98" stroke="#ffffff" stroke-width="2.8"/>
-        <circle cx="${cx}" cy="${cx}" r="3.2" fill="#ffffff" fill-opacity="0.95"/>
-      </svg>
-    `.trim()
-      : `
-      <svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
-        <circle cx="${cx}" cy="${cx}" r="${haloR}" fill="${fill}" fill-opacity="0.20"/>
-        <circle cx="${cx}" cy="${cx}" r="${coreR}" fill="${fill}" fill-opacity="0.96" stroke="#ffffff" stroke-width="2"/>
-        <circle cx="${cx}" cy="${cx}" r="2.6" fill="#ffffff" fill-opacity="0.9"/>
-      </svg>
-    `.trim()
-    return {
-      url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
-      size
-    }
-  }
-
-  // Merged multi-POI bubble: size scales smoothly with number of merged POIs
-  const count = bubble.members.length
-  const coreRadius = Math.min(28, Math.round(14 + Math.log2(count) * 4.8))
-  const haloRadius = coreRadius + 7
-  const size = haloRadius * 2 + 4
-  const cx = size / 2
-
-  const fill = bubble.hasActivePoi
-    ? '#38bdf8'
-    : count >= 8
-      ? '#f59e0b'
-      : count >= 4
-        ? '#6366f1'
-        : '#0284c7'
-
-  const label = String(count)
-  const fontSize = label.length >= 3 ? 11 : count >= 8 ? 14 : 12.5
-
-  const svg = `
-    <svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
-      <circle cx="${cx}" cy="${cx}" r="${haloRadius}" fill="${fill}" fill-opacity="0.28"/>
-      <circle cx="${cx}" cy="${cx}" r="${coreRadius}" fill="${fill}" fill-opacity="0.95" stroke="#ffffff" stroke-width="${bubble.hasActivePoi ? 2.8 : 2.2}"/>
-      <text x="${cx}" y="${cx + fontSize * 0.36}" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif" font-size="${fontSize}" font-weight="700" fill="#ffffff">${label}</text>
-    </svg>
-  `.trim()
-
-  return {
-    url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
-    size
-  }
 }
 
 /**
@@ -774,93 +542,31 @@ const MapOverlays: React.FC<MapOverlayProps> = ({ visibleBundles, activeBundle, 
   return null
 }
 
-/**
- * Floating dark-glass hover tooltip anchored cleanly above the hovered POI/cluster bubble.
- * Shows scene name(s), resolved City / County (cached via reverseGeocode), and merged counts.
- */
-const BubbleHoverCard: React.FC<{ info: HoveredBubbleInfo }> = ({ info }) => {
-  const { bubble, x, y } = info
-  const isMerged = bubble.members.length > 1
-  const primary = bubble.members[0]
-  const geoKey = `${primary.lat.toFixed(2)},${primary.lng.toFixed(2)}`
-
-  const [resolvedPlace, setResolvedPlace] = useState<string>(placeNameCache.get(geoKey) || '')
-
-  useEffect(() => {
-    const cached = placeNameCache.get(geoKey)
-    if (cached) {
-      setResolvedPlace(cached)
-      return
-    }
-    setResolvedPlace('')
-    let cancelled = false
-    window.droneMate
-      .reverseGeocode(primary.lat, primary.lng)
-      .then((name) => {
-        if (!cancelled && name) {
-          placeNameCache.set(geoKey, name)
-          setResolvedPlace(name)
-        }
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [geoKey, primary.lat, primary.lng])
-
-  const sceneNames = bubble.members.map((m) => cleanSceneName(m.name))
-  const uniqueScenes = Array.from(new Set(sceneNames))
-  const primaryScene = uniqueScenes[0]
-  const extraCount = uniqueScenes.length - 1
-
-  return (
-    <div
-      style={{
-        left: `${x}px`,
-        top: `${Math.max(12, y)}px`,
-        transform: 'translate(-50%, -100%)'
-      }}
-      className="absolute z-40 pointer-events-none max-w-[270px] rounded-xl hud-glass border border-slate-600/80 shadow-2xl px-3 py-2 text-xs"
-    >
-      <div className="font-semibold text-white leading-snug flex items-center gap-1.5">
-        <MapPin className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-        <span className="truncate">
-          {primaryScene}
-          {isMerged && extraCount > 0 ? ` +${extraCount}` : ''}
-        </span>
-      </div>
-
-      {resolvedPlace && resolvedPlace !== primaryScene && (
-        <div className="text-[11px] text-sky-300/90 mt-0.5 truncate">{resolvedPlace}</div>
-      )}
-
-      {isMerged && uniqueScenes.length > 1 && (
-        <div className="text-[10px] text-slate-300 mt-1 leading-relaxed line-clamp-2">
-          {uniqueScenes.slice(0, 3).join(' · ')}
-          {uniqueScenes.length > 3 ? ` · +${uniqueScenes.length - 3} more` : ''}
-        </div>
-      )}
-
-      <div className="mt-1.5 pt-1 border-t border-slate-700/80 flex items-center justify-between gap-3 text-[10px] font-mono text-slate-400">
-        <span>
-          {isMerged ? `${bubble.members.length} POIs · ` : ''}
-          {bubble.totalVideos}v, {bubble.totalPhotos}p
-        </span>
-        <span className="text-sky-400">{isMerged ? 'Click to expand' : 'Dbl-click routes'}</span>
-      </div>
-    </div>
-  )
-}
-
-export const GoogleFlightMap: React.FC<{
-  visibleBundles: MediaBundle[]
-  activeBundle: MediaBundle | null
-}> = ({ visibleBundles, activeBundle }) => {
+export const GoogleFlightMap: React.FC<FlightMapProps> = ({ visibleBundles, activeBundle }) => {
   const { googleMapsKey, settings, mapLayer, mapDimension, pois, savedMapCamera, mapFocusRequest, setSettingsOpen } =
     useAppStore()
   const lang = settings?.language || 'en'
   const coordSystem = settings?.coordSystem || 'wgs84'
   const [hoveredBubble, setHoveredBubble] = useState<HoveredBubbleInfo | null>(null)
+  const [authError, setAuthError] = useState(false)
+
+  // Reset auth error whenever the user updates their API key
+  useEffect(() => {
+    setAuthError(false)
+  }, [googleMapsKey])
+
+  // Listen to Google Maps JS API global auth failure callback
+  useEffect(() => {
+    const win = window as unknown as { gm_authFailure?: () => void }
+    const prev = win.gm_authFailure
+    win.gm_authFailure = () => {
+      setAuthError(true)
+      prev?.()
+    }
+    return () => {
+      win.gm_authFailure = prev
+    }
+  }, [])
 
   const initialCamera = useMemo(() => {
     if (mapFocusRequest) {
@@ -882,20 +588,24 @@ export const GoogleFlightMap: React.FC<{
   const defaultCenter = initialCamera.center
   const defaultZoom = initialCamera.zoom
 
-  if (!googleMapsKey) {
+  if (!googleMapsKey || authError) {
     return (
       <div className="w-full h-full flex flex-col items-center justify-center bg-[#0d1420] p-6 text-center gap-3">
-        <div className="w-12 h-12 rounded-2xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400">
-          <KeyRound className="w-6 h-6" />
+        <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
+          {authError ? <AlertTriangle className="w-6 h-6" /> : <KeyRound className="w-6 h-6" />}
         </div>
-        <h3 className="text-sm font-semibold text-slate-100">{t(lang, 'noApiKeyTitle')}</h3>
-        <p className="text-xs text-slate-400 max-w-md">{t(lang, 'noApiKeyDesc')}</p>
+        <h3 className="text-sm font-semibold text-slate-100">
+          {authError ? t(lang, 'googleMapsErrorTitle') : t(lang, 'noApiKeyTitle')}
+        </h3>
+        <p className="text-xs text-slate-400 max-w-md leading-relaxed">
+          {authError ? t(lang, 'googleMapsErrorDesc') : t(lang, 'noApiKeyDesc')}
+        </p>
         <button
           onClick={() => setSettingsOpen(true)}
-          className="px-4 py-2 rounded-lg bg-sky-500 text-slate-950 text-xs font-semibold hover:bg-sky-400 flex items-center gap-1.5"
+          className="mt-1 px-4 py-2 rounded-lg bg-sky-500 text-slate-950 text-xs font-semibold hover:bg-sky-400 transition flex items-center gap-1.5"
         >
-          <MapPin className="w-3.5 h-3.5" />
-          <span>{t(lang, 'settings')}</span>
+          <Settings className="w-3.5 h-3.5" />
+          <span>{t(lang, 'openSettingsSwitchProvider')}</span>
         </button>
       </div>
     )
@@ -903,7 +613,7 @@ export const GoogleFlightMap: React.FC<{
 
   return (
     <div className="w-full h-full relative">
-      <APIProvider apiKey={googleMapsKey} version="beta">
+      <APIProvider apiKey={googleMapsKey} version="beta" onError={() => setAuthError(true)}>
         {/* Keep 2D map mounted (hidden in 3D) so switching 2D <-> 3D retains camera and avoids extra loads */}
         <div className={mapDimension === '2d' ? 'w-full h-full' : 'hidden'}>
           <GoogleMap

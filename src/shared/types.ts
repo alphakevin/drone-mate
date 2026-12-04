@@ -5,6 +5,7 @@ export type ImportPolicy = 'copy' | 'move'
 export type CoordSystem = 'wgs84' | 'gcj02'
 export type Language = 'en' | 'zh'
 export type MapLayerType = 'satellite' | 'terrain' | 'hybrid' | 'roadmap'
+export type MapProviderId = 'google' | 'osm' | 'arcgis'
 export type FullscreenVideoSource = 'lrf' | 'master'
 
 export interface TelemetryPoint {
@@ -198,6 +199,9 @@ export interface AppSettings {
   showTagPlace: boolean
   language: Language
   coordSystem: CoordSystem
+  mapProvider: MapProviderId
   hasGoogleMapsKey: boolean
   googleMapsKeySource: 'settings' | 'env' | 'none'
+  hasArcGisKey: boolean
+  arcGisKeySource: 'settings' | 'env' | 'none'
 }

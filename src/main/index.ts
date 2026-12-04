@@ -245,6 +245,11 @@ function registerIpc(): void {
     settingsService.setGoogleMapsApiKey(key)
     return settingsService.getSettings()
   })
+  ipcMain.handle('settings:getArcGisKey', () => settingsService.getArcGisApiKey())
+  ipcMain.handle('settings:setArcGisKey', (_e, key: string) => {
+    settingsService.setArcGisApiKey(key)
+    return settingsService.getSettings()
+  })
   ipcMain.handle('settings:update', (_e, patch: Partial<AppSettings>) => settingsService.updateSettings(patch))
 
   ipcMain.handle('settings:pickFolder', async () => {

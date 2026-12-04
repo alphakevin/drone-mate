@@ -27,7 +27,8 @@ import {
   sampleTrackSpeedAtTime,
   thumbUrl
 } from '../utils/format'
-import { GoogleFlightMap } from './GoogleFlightMap'
+import { FlightMapContainer } from './map/FlightMapContainer'
+import { getMapProvider } from './map/registry'
 import { VideoHudPlayer } from './VideoHudPlayer'
 import { SelectMenu } from './SelectMenu'
 import type { Language, MediaBundle, TelemetryPoint } from '@shared/types'
@@ -493,38 +494,40 @@ export const MapView: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* High-Contrast 2D | 3D Mode Switcher */}
-            <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 font-mono">
-              <button
-                onClick={() => setMapDimension('2d')}
-                title={mapDimension === '2d' ? 'Active: Standard 2D Google Map' : 'Switch to 2D Google Map'}
-                className={`px-2.5 py-1 rounded-md transition ${
-                  mapDimension === '2d'
-                    ? 'bg-sky-500 text-slate-950 font-bold shadow-sm'
-                    : 'text-slate-400 hover:text-slate-100'
-                }`}
-              >
-                2D
-              </button>
-              <button
-                onClick={() => setMapDimension('3d')}
-                title={
-                  mapDimension === '3d'
-                    ? 'Active: 3D Terrain & Drone Camera Perspective'
-                    : 'Switch to 3D Terrain & Drone Camera Perspective'
-                }
-                className={`px-2.5 py-1 rounded-md transition ${
-                  mapDimension === '3d'
-                    ? 'bg-amber-400 text-slate-950 font-bold shadow-sm'
-                    : 'text-slate-400 hover:text-slate-100'
-                }`}
-              >
-                3D
-              </button>
-            </div>
+            {/* High-Contrast 2D | 3D Mode Switcher (only shown if provider supports 3D) */}
+            {getMapProvider(settings?.mapProvider).supports3D && (
+              <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 font-mono">
+                <button
+                  onClick={() => setMapDimension('2d')}
+                  title={mapDimension === '2d' ? 'Active: Standard 2D Map' : 'Switch to 2D Map'}
+                  className={`px-2.5 py-1 rounded-md transition ${
+                    mapDimension === '2d'
+                      ? 'bg-sky-500 text-slate-950 font-bold shadow-sm'
+                      : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  2D
+                </button>
+                <button
+                  onClick={() => setMapDimension('3d')}
+                  title={
+                    mapDimension === '3d'
+                      ? 'Active: 3D Perspective'
+                      : 'Switch to 3D Perspective'
+                  }
+                  className={`px-2.5 py-1 rounded-md transition ${
+                    mapDimension === '3d'
+                      ? 'bg-amber-400 text-slate-950 font-bold shadow-sm'
+                      : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  3D
+                </button>
+              </div>
+            )}
 
-            {/* 3D Camera Mode Dropdown (only shown in 3D) */}
-            {mapDimension === '3d' && (
+            {/* 3D Camera Mode Dropdown (only shown in 3D when provider supports 3D) */}
+            {getMapProvider(settings?.mapProvider).supports3D && mapDimension === '3d' && (
               <SelectMenu
                 prefix={lang === 'zh' ? '视角' : 'Camera'}
                 icon={<Compass className="w-3.5 h-3.5 text-amber-400" />}
@@ -562,44 +565,61 @@ export const MapView: React.FC = () => {
             )}
 
             {/* Map Layer Dropdown */}
-            <SelectMenu
-              prefix={lang === 'zh' ? '图层' : 'Layer'}
-              icon={<Layers className="w-3.5 h-3.5 text-sky-400" />}
-              value={mapLayer === 'roadmap' ? 'satellite' : mapLayer}
-              onChange={(val) => setMapLayer(val)}
-              options={
-                mapDimension === '3d'
-                  ? [
-                      {
-                        value: 'satellite',
-                        label: t(lang, 'satellite'),
-                        description: lang === 'zh' ? '纯净 3D 卫星影像' : 'Clean 3D satellite imagery'
-                      },
-                      {
-                        value: 'hybrid',
-                        label: t(lang, 'hybrid'),
-                        description: lang === 'zh' ? '3D 卫星影像叠加地名标签' : '3D satellite imagery with place labels'
-                      }
-                    ]
-                  : [
-                      {
-                        value: 'satellite',
-                        label: t(lang, 'satellite'),
-                        description: lang === 'zh' ? '高清卫星航拍底图' : 'High-resolution satellite imagery'
-                      },
-                      {
-                        value: 'terrain',
-                        label: t(lang, 'terrain'),
-                        description: lang === 'zh' ? '山脉等高线与地形起伏' : 'Topographic elevation & relief shading'
-                      },
-                      {
-                        value: 'hybrid',
-                        label: t(lang, 'hybrid'),
-                        description: lang === 'zh' ? '卫星底图叠加道路和地名' : 'Satellite imagery with roads & labels'
-                      }
-                    ]
-              }
-            />
+            {(() => {
+              const activeProvider = getMapProvider(settings?.mapProvider)
+              const effectiveDim = activeProvider.supports3D ? mapDimension : '2d'
+              const allowedLayers =
+                effectiveDim === '3d' ? activeProvider.supportedLayers3D : activeProvider.supportedLayers2D
+              const effectiveLayer = allowedLayers.includes(mapLayer) ? mapLayer : allowedLayers[0]
+              if (allowedLayers.length <= 1) return null
+              const layerOptions: Array<{ value: typeof mapLayer; label: string; description: string }> = [
+                {
+                  value: 'satellite',
+                  label: t(lang, 'satellite'),
+                  description:
+                    mapDimension === '3d'
+                      ? lang === 'zh'
+                        ? '纯净 3D 卫星影像'
+                        : 'Clean 3D satellite imagery'
+                      : lang === 'zh'
+                        ? '高清卫星航拍底图'
+                        : 'High-resolution satellite imagery'
+                },
+                {
+                  value: 'terrain',
+                  label: t(lang, 'terrain'),
+                  description:
+                    lang === 'zh' ? '山脉等高线与地形起伏' : 'Topographic elevation & relief shading'
+                },
+                {
+                  value: 'hybrid',
+                  label: t(lang, 'hybrid'),
+                  description:
+                    mapDimension === '3d'
+                      ? lang === 'zh'
+                        ? '3D 卫星影像叠加地名标签'
+                        : '3D satellite imagery with place labels'
+                      : lang === 'zh'
+                        ? '卫星底图叠加道路和地名'
+                        : 'Satellite imagery with roads & labels'
+                },
+                {
+                  value: 'roadmap',
+                  label: t(lang, 'roadmap'),
+                  description:
+                    lang === 'zh' ? 'OpenStreetMap 矢量街道地图' : 'OpenStreetMap street & road layer'
+                }
+              ]
+              return (
+                <SelectMenu
+                  prefix={lang === 'zh' ? '图层' : 'Layer'}
+                  icon={<Layers className="w-3.5 h-3.5 text-sky-400" />}
+                  value={effectiveLayer}
+                  onChange={(val) => setMapLayer(val)}
+                  options={layerOptions.filter((opt) => allowedLayers.includes(opt.value))}
+                />
+              )
+            })()}
 
             {/* GPS Coordinate Datum Dropdown (2D only — 3D Satellite always uses exact WGS-84) */}
             {mapDimension === '2d' && (
@@ -661,9 +681,9 @@ export const MapView: React.FC = () => {
           </div>
         </div>
 
-        {/* Google Maps Canvas */}
+        {/* Pluggable Map Canvas */}
         <div className="flex-1 relative min-h-0">
-          <GoogleFlightMap visibleBundles={visibleBundles} activeBundle={activeBundle} />
+          <FlightMapContainer visibleBundles={visibleBundles} activeBundle={activeBundle} />
         </div>
 
         {/* Synchronized Altitude & Flying Speed Sparkline */}

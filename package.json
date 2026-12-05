@@ -1,6 +1,7 @@
 {
   "name": "drone-mate",
   "version": "0.1.0",
+  "author": "alphakevin <get.so.smart@gmail.com>",
   "description": "AeroDeck Electron media organizer & flight telemetry studio for DJI drones and shooting devices",
   "main": "./out/main/index.js",
   "scripts": {
@@ -8,7 +9,9 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "package:win": "electron-vite build && electron-builder --win"
+    "package:win": "electron-vite build && electron-builder --win",
+    "package:mac": "electron-vite build && electron-builder --mac",
+    "package:linux": "electron-vite build && electron-builder --linux"
   },
   "dependencies": {
     "@vis.gl/react-google-maps": "^1.5.5",
@@ -43,11 +46,13 @@
     "appId": "com.dronemate.app",
     "productName": "Drone Mate",
     "directories": {
-      "output": "release"
+      "output": "release",
+      "buildResources": "build"
     },
     "files": [
       "out/**/*",
-      "node_modules/**/*"
+      "node_modules/**/*",
+      "build/icon.png"
     ],
     "asarUnpack": [
       "node_modules/ffmpeg-static/**/*",
@@ -56,7 +61,24 @@
       "node_modules/sql.js/**/*"
     ],
     "win": {
-      "target": "nsis"
+      "target": "nsis",
+      "icon": "build/icon.ico"
+    },
+    "mac": {
+      "icon": "build/icon.icns",
+      "category": "public.app-category.photography",
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    },
+    "linux": {
+      "icon": "build/icons",
+      "category": "Graphics",
+      "target": [
+        "AppImage",
+        "deb"
+      ]
     }
   }
 }

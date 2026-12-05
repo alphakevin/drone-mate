@@ -354,13 +354,24 @@ function installApplicationMenu(lang: Language): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
+function resolveAppIconPath(): string | undefined {
+  const iconPath = path.join(__dirname, '../../build/icon.png')
+  return fs.existsSync(iconPath) ? iconPath : undefined
+}
+
 function createWindow(): void {
+  const appIconPath = resolveAppIconPath()
+  if (process.platform === 'darwin' && appIconPath && app.dock) {
+    app.dock.setIcon(appIconPath)
+  }
+
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 1080,
     minHeight: 700,
     title: 'Drone Mate',
+    icon: appIconPath,
     backgroundColor: '#0b1018',
     autoHideMenuBar: true,
     webPreferences: {

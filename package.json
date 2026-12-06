@@ -1,8 +1,27 @@
 {
   "name": "drone-mate",
   "version": "0.1.0",
-  "author": "alphakevin <get.so.smart@gmail.com>",
-  "description": "AeroDeck Electron media organizer & flight telemetry studio for DJI drones and shooting devices",
+  "license": "MIT",
+  "author": "alphakevin",
+  "description": "Drone Mate — Aerial Media & Flight Telemetry Studio for DJI drones and aerial footage",
+  "homepage": "https://alphakevin.github.io/drone-mate/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/alphakevin/drone-mate.git"
+  },
+  "bugs": {
+    "url": "https://github.com/alphakevin/drone-mate/issues"
+  },
+  "keywords": [
+    "drone",
+    "dji",
+    "aerial-media",
+    "telemetry",
+    "flight-map",
+    "3d-map",
+    "media-organizer",
+    "electron"
+  ],
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",

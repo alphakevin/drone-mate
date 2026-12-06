@@ -1,0 +1,1086 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Drone Mate — Aerial Media &amp; Flight Telemetry Studio</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('dm-theme');
+          if (saved === 'light' || saved === 'dark') {
+            document.documentElement.setAttribute('data-theme', saved);
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <meta
+      name="description"
+      content="Open-source desktop app for organizing, playing, and mapping DJI drone footage in 2D & 3D. 100% local, non-destructive, and zero-API-key ready."
+    />
+    <meta property="og:title" content="Drone Mate — Aerial Media & Flight Telemetry Studio" />
+    <meta
+      property="og:description"
+      content="Organize, play, and map your drone footage in 2D & 3D — 100% local, non-destructive, and zero-API-key ready."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://alphakevin.github.io/drone-mate/" />
+    <meta property="og:image" content="https://alphakevin.github.io/drone-mate/assets/hero.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/svg+xml" href="assets/icon.svg" />
+    <link rel="apple-touch-icon" href="assets/icon.png" />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f8fafc;
+        --bg-elevated: #ffffff;
+        --bg-card: #ffffff;
+        --bg-hover: #f1f5f9;
+        --bg-header: rgba(248, 250, 252, 0.84);
+        --bg-subtle: rgba(15, 23, 42, 0.045);
+        --bg-pill: rgba(2, 132, 199, 0.09);
+        --bg-callout: linear-gradient(135deg, rgba(14, 165, 233, 0.1), rgba(255, 255, 255, 0.96));
+        --bg-glow-1: rgba(14, 165, 233, 0.14);
+        --bg-glow-2: rgba(245, 158, 11, 0.09);
+        --border: rgba(15, 23, 42, 0.1);
+        --border-hover: rgba(15, 23, 42, 0.24);
+        --border-strong: rgba(2, 132, 199, 0.34);
+        --text: #0f172a;
+        --text-muted: #475569;
+        --accent: #0284c7;
+        --accent-bright: #0284c7;
+        --title-gradient: linear-gradient(120deg, #0f172a 15%, #0284c7 62%, #d97706 100%);
+        --tag-free-bg: rgba(5, 150, 105, 0.12);
+        --tag-free-fg: #047857;
+        --tag-opt-bg: rgba(217, 119, 6, 0.12);
+        --tag-opt-fg: #b45309;
+        --showcase-bar-bg: rgba(248, 250, 252, 0.96);
+        --showcase-shadow: 0 24px 64px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15, 23, 42, 0.08);
+        --card-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+        --radius: 14px;
+        --max-w: 1120px;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) {
+          --bg: #080e16;
+          --bg-elevated: #0f1824;
+          --bg-card: #121e2d;
+          --bg-hover: #162334;
+          --bg-header: rgba(8, 14, 22, 0.8);
+          --bg-subtle: rgba(8, 14, 22, 0.65);
+          --bg-pill: rgba(14, 165, 233, 0.12);
+          --bg-callout: linear-gradient(135deg, rgba(14, 165, 233, 0.12), rgba(15, 24, 36, 0.96));
+          --bg-glow-1: rgba(14, 165, 233, 0.18);
+          --bg-glow-2: rgba(245, 158, 11, 0.08);
+          --border: rgba(148, 163, 184, 0.16);
+          --border-hover: rgba(148, 163, 184, 0.4);
+          --border-strong: rgba(56, 189, 248, 0.35);
+          --text: #f1f5f9;
+          --text-muted: #94a3b8;
+          --accent: #0ea5e9;
+          --accent-bright: #38bdf8;
+          --title-gradient: linear-gradient(120deg, #f8fafc 20%, #38bdf8 65%, #fbbf24 100%);
+          --tag-free-bg: rgba(52, 211, 153, 0.14);
+          --tag-free-fg: #34d399;
+          --tag-opt-bg: rgba(245, 158, 11, 0.14);
+          --tag-opt-fg: #fbbf24;
+          --showcase-bar-bg: rgba(15, 24, 36, 0.94);
+          --showcase-shadow: 0 28px 80px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(56, 189, 248, 0.1);
+          --card-shadow: none;
+        }
+      }
+
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+        --bg: #080e16;
+        --bg-elevated: #0f1824;
+        --bg-card: #121e2d;
+        --bg-hover: #162334;
+        --bg-header: rgba(8, 14, 22, 0.8);
+        --bg-subtle: rgba(8, 14, 22, 0.65);
+        --bg-pill: rgba(14, 165, 233, 0.12);
+        --bg-callout: linear-gradient(135deg, rgba(14, 165, 233, 0.12), rgba(15, 24, 36, 0.96));
+        --bg-glow-1: rgba(14, 165, 233, 0.18);
+        --bg-glow-2: rgba(245, 158, 11, 0.08);
+        --border: rgba(148, 163, 184, 0.16);
+        --border-hover: rgba(148, 163, 184, 0.4);
+        --border-strong: rgba(56, 189, 248, 0.35);
+        --text: #f1f5f9;
+        --text-muted: #94a3b8;
+        --accent: #0ea5e9;
+        --accent-bright: #38bdf8;
+        --title-gradient: linear-gradient(120deg, #f8fafc 20%, #38bdf8 65%, #fbbf24 100%);
+        --tag-free-bg: rgba(52, 211, 153, 0.14);
+        --tag-free-fg: #34d399;
+        --tag-opt-bg: rgba(245, 158, 11, 0.14);
+        --tag-opt-fg: #fbbf24;
+        --showcase-bar-bg: rgba(15, 24, 36, 0.94);
+        --showcase-shadow: 0 28px 80px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(56, 189, 248, 0.1);
+        --card-shadow: none;
+      }
+
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC",
+          "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      body {
+        margin: 0;
+        background:
+          radial-gradient(900px 480px at 50% -10%, var(--bg-glow-1), transparent 70%),
+          radial-gradient(600px 360px at 85% 15%, var(--bg-glow-2), transparent 65%),
+          var(--bg);
+      }
+
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      .container {
+        width: min(100% - 2rem, var(--max-w));
+        margin-inline: auto;
+      }
+
+      /* Header */
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 40;
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        background: var(--bg-header);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .nav {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        height: 64px;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.65rem;
+        font-weight: 700;
+        font-size: 1.05rem;
+        letter-spacing: -0.01em;
+      }
+
+      .brand img {
+        width: 30px;
+        height: 30px;
+        border-radius: 7px;
+      }
+
+      .nav-links {
+        display: flex;
+        align-items: center;
+        gap: 1.25rem;
+        font-size: 0.92rem;
+        color: var(--text-muted);
+      }
+
+      .nav-links a:hover {
+        color: var(--text);
+      }
+
+      .nav-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        padding: 0.62rem 1.15rem;
+        border-radius: 10px;
+        font-size: 0.92rem;
+        font-weight: 600;
+        border: 1px solid var(--border);
+        background: var(--bg-elevated);
+        color: var(--text);
+        cursor: pointer;
+        transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+      }
+
+      .btn:hover {
+        border-color: var(--border-hover);
+        background: var(--bg-hover);
+      }
+
+      .btn-primary {
+        background: linear-gradient(135deg, #0ea5e9, #0284c7);
+        border-color: rgba(56, 189, 248, 0.55);
+        color: #fff;
+        box-shadow: 0 8px 28px rgba(14, 165, 233, 0.28);
+      }
+
+      .btn-primary:hover {
+        background: linear-gradient(135deg, #38bdf8, #0ea5e9);
+        transform: translateY(-1px);
+      }
+
+      .btn-sm {
+        padding: 0.42rem 0.8rem;
+        font-size: 0.84rem;
+        border-radius: 8px;
+      }
+
+      /* Hero */
+      .hero {
+        padding: clamp(3rem, 6vw, 4.75rem) 0 2.5rem;
+        text-align: center;
+      }
+
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        padding: 0.32rem 0.85rem;
+        border-radius: 999px;
+        border: 1px solid var(--border-strong);
+        background: var(--bg-pill);
+        color: var(--accent-bright);
+        font-size: 0.82rem;
+        font-weight: 600;
+        margin-bottom: 1.25rem;
+      }
+
+      h1 {
+        margin: 0 auto 0.9rem;
+        font-size: clamp(2.1rem, 5vw, 3.45rem);
+        line-height: 1.12;
+        letter-spacing: -0.03em;
+        max-width: 18ch;
+      }
+
+      .gradient-text {
+        background: var(--title-gradient);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+
+      .hero-sub {
+        margin: 0 auto 1.85rem;
+        max-width: 60ch;
+        color: var(--text-muted);
+        font-size: clamp(1rem, 1.8vw, 1.16rem);
+      }
+
+      .hero-cta {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 0.8rem;
+        margin-bottom: 2.4rem;
+      }
+
+      .showcase {
+        position: relative;
+        border-radius: 16px;
+        overflow: hidden;
+        border: 1px solid var(--border);
+        background: #080e16;
+        box-shadow: var(--showcase-shadow);
+      }
+
+      .showcase video,
+      .showcase img {
+        display: block;
+        width: 100%;
+        height: auto;
+        aspect-ratio: 1600 / 1080;
+        object-fit: cover;
+      }
+
+      .showcase-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        padding: 0.7rem 1rem;
+        background: var(--showcase-bar-bg);
+        border-top: 1px solid var(--border);
+        font-size: 0.84rem;
+        color: var(--text-muted);
+      }
+
+      .mode-tabs {
+        display: inline-flex;
+        padding: 3px;
+        border-radius: 9px;
+        background: var(--bg-subtle);
+        border: 1px solid var(--border);
+      }
+
+      .mode-tabs button {
+        border: 0;
+        background: transparent;
+        color: var(--text-muted);
+        font-size: 0.8rem;
+        font-weight: 600;
+        padding: 0.34rem 0.75rem;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+
+      .mode-tabs button[aria-pressed="true"] {
+        background: var(--accent);
+        color: #fff;
+      }
+
+      .hidden {
+        display: none !important;
+      }
+
+      /* Sections */
+      section {
+        padding: 3.75rem 0;
+      }
+
+      .section-head {
+        text-align: center;
+        max-width: 62ch;
+        margin: 0 auto 2.4rem;
+      }
+
+      .section-head h2 {
+        margin: 0 0 0.55rem;
+        font-size: clamp(1.55rem, 3vw, 2.15rem);
+        letter-spacing: -0.02em;
+      }
+
+      .section-head p {
+        margin: 0;
+        color: var(--text-muted);
+      }
+
+      /* Feature Grid */
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+        gap: 1.1rem;
+      }
+
+      .card {
+        padding: 1.4rem;
+        border-radius: var(--radius);
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        box-shadow: var(--card-shadow);
+      }
+
+      .card-badge {
+        display: inline-block;
+        font-size: 0.75rem;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--accent-bright);
+        margin-bottom: 0.5rem;
+      }
+
+      .card h3 {
+        margin: 0 0 0.45rem;
+        font-size: 1.08rem;
+      }
+
+      .card p {
+        margin: 0;
+        font-size: 0.93rem;
+        color: var(--text-muted);
+      }
+
+      /* Table */
+      .table-wrap {
+        overflow-x: auto;
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+        background: var(--bg-card);
+        box-shadow: var(--card-shadow);
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        min-width: 600px;
+        font-size: 0.92rem;
+      }
+
+      th,
+      td {
+        padding: 0.95rem 1.1rem;
+        text-align: left;
+        border-bottom: 1px solid var(--border);
+      }
+
+      th {
+        background: var(--bg-subtle);
+        color: var(--text-muted);
+        font-weight: 600;
+        font-size: 0.82rem;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+
+      tr:last-child td {
+        border-bottom: 0;
+      }
+
+      .tag-free {
+        display: inline-block;
+        padding: 0.18rem 0.55rem;
+        border-radius: 999px;
+        background: var(--tag-free-bg);
+        color: var(--tag-free-fg);
+        font-size: 0.78rem;
+        font-weight: 700;
+      }
+
+      .tag-opt {
+        display: inline-block;
+        padding: 0.18rem 0.55rem;
+        border-radius: 999px;
+        background: var(--tag-opt-bg);
+        color: var(--tag-opt-fg);
+        font-size: 0.78rem;
+        font-weight: 600;
+      }
+
+      /* Privacy banner */
+      .callout {
+        padding: 1.8rem;
+        border-radius: 16px;
+        border: 1px solid var(--border-strong);
+        background: var(--bg-callout);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1.25rem;
+        box-shadow: var(--card-shadow);
+      }
+
+      .callout h3 {
+        margin: 0 0 0.35rem;
+        font-size: 1.2rem;
+      }
+
+      .callout p {
+        margin: 0;
+        color: var(--text-muted);
+        max-width: 62ch;
+      }
+
+      /* FAQ */
+      .faq {
+        display: grid;
+        gap: 0.75rem;
+        max-width: 820px;
+        margin-inline: auto;
+      }
+
+      details {
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: var(--bg-card);
+        padding: 1rem 1.2rem;
+        box-shadow: var(--card-shadow);
+      }
+
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+        list-style: none;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+      }
+
+      summary::-webkit-details-marker {
+        display: none;
+      }
+
+      summary::after {
+        content: "+";
+        color: var(--accent-bright);
+        font-size: 1.2rem;
+        line-height: 1;
+      }
+
+      details[open] summary::after {
+        content: "−";
+      }
+
+      details p {
+        margin: 0.75rem 0 0;
+        color: var(--text-muted);
+        font-size: 0.93rem;
+      }
+
+      code {
+        background: var(--bg-subtle);
+        border: 1px solid var(--border);
+        padding: 0.1rem 0.38rem;
+        border-radius: 6px;
+        font-size: 0.85em;
+        color: var(--accent-bright);
+      }
+
+      footer {
+        border-top: 1px solid var(--border);
+        padding: 2rem 0 3rem;
+        color: var(--text-muted);
+        font-size: 0.88rem;
+      }
+
+      .footer-inner {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+      }
+
+      .footer-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1.25rem;
+      }
+
+      .footer-links a:hover {
+        color: var(--text);
+      }
+
+      @media (max-width: 720px) {
+        .nav-links {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="container nav">
+        <a class="brand" href="#">
+          <img src="assets/icon.png" alt="Drone Mate icon" width="30" height="30" />
+          <span>Drone Mate</span>
+        </a>
+        <nav class="nav-links" aria-label="Primary">
+          <a href="#features" data-i18n="nav.features">Features</a>
+          <a href="#maps" data-i18n="nav.maps">Map Providers</a>
+          <a href="#faq" data-i18n="nav.faq">FAQ</a>
+        </nav>
+        <div class="nav-actions">
+          <button id="theme-toggle" class="btn btn-sm" type="button" aria-label="Toggle color theme">
+            ☀︎
+          </button>
+          <button id="lang-toggle" class="btn btn-sm" type="button" aria-label="Switch language">
+            中文
+          </button>
+          <a
+            class="btn btn-sm"
+            href="https://github.com/alphakevin/drone-mate"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub
+          </a>
+          <a
+            class="btn btn-primary btn-sm"
+            href="https://github.com/alphakevin/drone-mate/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-i18n="nav.download"
+          >
+            Download
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="container">
+          <div class="pill" data-i18n="hero.pill">Open Source · macOS · Windows · Linux · MIT</div>
+          <h1>
+            <span class="gradient-text" data-i18n="hero.title">
+              Aerial Media &amp; Flight Telemetry Studio
+            </span>
+          </h1>
+          <p class="hero-sub" data-i18n="hero.sub">
+            Organize, play, and map your DJI drone footage in 2D &amp; 3D — 100% local,
+            non-destructive by default, and ready out of the box with no API key required.
+          </p>
+          <div class="hero-cta">
+            <a
+              id="os-download"
+              class="btn btn-primary"
+              href="https://github.com/alphakevin/drone-mate/releases"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Download Latest Release
+            </a>
+            <a
+              class="btn"
+              href="https://github.com/alphakevin/drone-mate"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-i18n="hero.github"
+            >
+              View Source on GitHub
+            </a>
+          </div>
+
+          <div class="showcase">
+            <video
+              id="hero-video"
+              src="assets/intro-highlight.mp4"
+              poster="assets/hero.png"
+              autoplay
+              muted
+              loop
+              playsinline
+              controls
+            ></video>
+            <img
+              id="hero-image"
+              class="hidden"
+              src="assets/hero.png"
+              alt="Drone Mate 3D Exact Drone POV Sync & Flight Telemetry Studio"
+              fetchpriority="high"
+            />
+            <div class="showcase-bar">
+              <span data-i18n="hero.caption">
+                15s Highlight: 2D FOV Tracking → 3D River POV Sync → 3D Flight Ribbons &amp; Photo Pins
+              </span>
+              <div class="mode-tabs" role="group" aria-label="Preview mode">
+                <button id="btn-video" type="button" aria-pressed="true" data-i18n="hero.btnVideo">
+                  15s Demo Video
+                </button>
+                <button id="btn-image" type="button" aria-pressed="false" data-i18n="hero.btnImage">
+                  Hero Screenshot
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="features">
+        <div class="container">
+          <div class="section-head">
+            <h2 data-i18n="features.title">Built for Drone Pilots &amp; Aerial Filmmakers</h2>
+            <p data-i18n="features.sub">
+              Turn cryptic SD card folders and telemetry streams into a fast, visual flight library.
+            </p>
+          </div>
+          <div class="grid">
+            <article class="card">
+              <span class="card-badge" data-i18n="f1.tag">Ingest</span>
+              <h3 data-i18n="f1.title">Non-Destructive SD / TF Import</h3>
+              <p data-i18n="f1.desc">
+                Auto-detects removable drone cards with device fingerprinting and preserves your
+                original folder structure by default while indexing Virtual Tags in SQLite.
+              </p>
+            </article>
+            <article class="card">
+              <span class="card-badge" data-i18n="f2.tag">Organize</span>
+              <h3 data-i18n="f2.title">Virtual Tags &amp; Smart Filters</h3>
+              <p data-i18n="f2.desc">
+                Browse by Date + Place (async reverse-geocoded) alongside read-only device roots.
+                Combine Lens, Orientation, Media Type, and Grouped Bundle filters instantly.
+              </p>
+            </article>
+            <article class="card">
+              <span class="card-badge" data-i18n="f3.tag">2D &amp; 3D Map</span>
+              <h3 data-i18n="f3.title">Exact 3D Drone POV Sync</h3>
+              <p data-i18n="f3.desc">
+                Reconstruct your real drone camera perspective at 60 fps from GPS, altitude, gimbal
+                yaw/pitch, and focal length — with 3D flight ribbons, photo pins, and FOV cones.
+              </p>
+            </article>
+            <article class="card">
+              <span class="card-badge" data-i18n="f4.tag">Playback</span>
+              <h3 data-i18n="f4.title">LRF Proxy ↔ Master MP4 HUD</h3>
+              <p data-i18n="f4.desc">
+                Scrub smoothly using lightweight LRF proxies, switch to Master MP4 in one click,
+                drag the altitude/speed chart to sync video and map, and export GPX tracks.
+              </p>
+            </article>
+            <article class="card">
+              <span class="card-badge" data-i18n="f5.tag">Telemetry</span>
+              <h3 data-i18n="f5.title">Rich DJI Format Support</h3>
+              <p data-i18n="f5.desc">
+                Parses .MP4, .LRF, .SRT, embedded djmd protobuf telemetry, .JPG, .DNG RAW,
+                PANORAMA, and HYPERLAPSE with accurate map alignment worldwide.
+              </p>
+            </article>
+            <article class="card">
+              <span class="card-badge" data-i18n="f6.tag">Privacy</span>
+              <h3 data-i18n="f6.title">100% Local &amp; Bilingual</h3>
+              <p data-i18n="f6.desc">
+                Zero cloud uploads. Optional map API keys stay encrypted in your OS keychain.
+                Includes English &amp; 简体中文 UI with native keyboard shortcuts.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="maps">
+        <div class="container">
+          <div class="section-head">
+            <h2 data-i18n="maps.title">Pluggable Map Providers</h2>
+            <p data-i18n="maps.sub">
+              Start immediately with free OpenStreetMap, or bring your own API key for photorealistic
+              3D satellite terrain.
+            </p>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="maps.colProvider">Provider</th>
+                  <th data-i18n="maps.colKey">API Key</th>
+                  <th data-i18n="maps.colMode">2D / 3D</th>
+                  <th data-i18n="maps.colBest">Best For</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>OpenStreetMap (MapLibre)</strong></td>
+                  <td><span class="tag-free" data-i18n="maps.free">No Key Needed</span></td>
+                  <td>2D + 3D</td>
+                  <td data-i18n="maps.osmDesc">Zero-config out-of-the-box flight mapping</td>
+                </tr>
+                <tr>
+                  <td><strong>Google Maps</strong></td>
+                  <td><span class="tag-opt" data-i18n="maps.opt">Optional Key</span></td>
+                  <td>2D + 3D</td>
+                  <td data-i18n="maps.googleDesc">Photorealistic 3D terrain &amp; global satellite</td>
+                </tr>
+                <tr>
+                  <td><strong>AMap (高德地图)</strong></td>
+                  <td><span class="tag-opt" data-i18n="maps.opt">Optional Key</span></td>
+                  <td>2D + 3D</td>
+                  <td data-i18n="maps.amapDesc">Regional satellite &amp; 3D map coverage</td>
+                </tr>
+                <tr>
+                  <td><strong>ArcGIS</strong></td>
+                  <td><span class="tag-opt" data-i18n="maps.opt">Optional Key</span></td>
+                  <td>2D</td>
+                  <td data-i18n="maps.arcgisDesc">High-resolution global satellite imagery</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div class="container">
+          <div class="callout">
+            <div>
+              <h3 data-i18n="callout.title">Your footage never leaves your machine.</h3>
+              <p data-i18n="callout.desc">
+                Drone Mate is 100% open source under the MIT License. Original media files are never
+                modified, renamed, or deleted unless you explicitly trigger a write action.
+              </p>
+            </div>
+            <a
+              class="btn btn-primary"
+              href="https://github.com/alphakevin/drone-mate/releases"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-i18n="callout.cta"
+            >
+              Get Drone Mate Free
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <section id="faq">
+        <div class="container">
+          <div class="section-head">
+            <h2 data-i18n="faq.title">Frequently Asked Questions</h2>
+          </div>
+          <div class="faq">
+            <details>
+              <summary data-i18n="faq.q1">Do I need a Google Maps API key to use Drone Mate?</summary>
+              <p data-i18n="faq.a1">
+                No. Drone Mate works out of the box using OpenStreetMap (MapLibre) with 2D &amp; 3D
+                support and zero configuration. You only need an API key if you choose to enable
+                Google Maps, AMap (高德地图), or ArcGIS satellite imagery in Preferences.
+              </p>
+            </details>
+            <details>
+              <summary data-i18n="faq.q2">
+                Why does macOS Gatekeeper or Windows SmartScreen show a warning?
+              </summary>
+              <p data-i18n="faq.a2">
+                Early open-source releases are not signed with paid Apple/Microsoft certificates yet.
+                On macOS, right-click the app and choose Open (or run
+                <code>xattr -cr "/Applications/Drone Mate.app"</code>). On Windows, click More info
+                → Run anyway. You can also build directly from source via <code>npm run build</code>.
+              </p>
+            </details>
+            <details>
+              <summary data-i18n="faq.q3">Will Drone Mate modify or rename my original SD card files?</summary>
+              <p data-i18n="faq.a3">
+                Never by default. Ingest preserves your original folder hierarchy and filenames while
+                storing Virtual Tags, stars, and telemetry indexes separately in a local SQLite
+                database.
+              </p>
+            </details>
+            <details>
+              <summary data-i18n="faq.q4">Which drones and file formats are supported?</summary>
+              <p data-i18n="faq.a4">
+                Built and tested with DJI Mavic 4 Pro (.MP4, .LRF, .SRT, djmd protobuf telemetry,
+                .JPG, .DNG, PANORAMA, HYPERLAPSE) and compatible with standard DJI telemetry layouts.
+                Other models are welcome via GitHub Issues!
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="container footer-inner">
+        <span>© 2026 Drone Mate · MIT License</span>
+        <div class="footer-links">
+          <a href="https://github.com/alphakevin/drone-mate" target="_blank" rel="noopener noreferrer"
+            >GitHub</a
+          >
+          <a
+            href="https://github.com/alphakevin/drone-mate/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Releases</a
+          >
+          <a
+            href="https://github.com/alphakevin/drone-mate/blob/main/CONTRIBUTING.md"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Contributing</a
+          >
+          <a
+            href="https://github.com/alphakevin/drone-mate/blob/main/LICENSE"
+            target="_blank"
+            rel="noopener noreferrer"
+            >MIT License</a
+          >
+        </div>
+      </div>
+    </footer>
+
+    <script>
+      (function () {
+        const video = document.getElementById('hero-video');
+        const image = document.getElementById('hero-image');
+        const btnVideo = document.getElementById('btn-video');
+        const btnImage = document.getElementById('btn-image');
+        const osDownload = document.getElementById('os-download');
+        const langToggle = document.getElementById('lang-toggle');
+        const themeToggle = document.getElementById('theme-toggle');
+        const darkMedia = window.matchMedia('(prefers-color-scheme: dark)');
+
+        function getEffectiveTheme() {
+          const explicit = document.documentElement.getAttribute('data-theme');
+          if (explicit === 'light' || explicit === 'dark') return explicit;
+          return darkMedia.matches ? 'dark' : 'light';
+        }
+
+        function syncThemeButton() {
+          const isDark = getEffectiveTheme() === 'dark';
+          themeToggle.textContent = isDark ? '☀︎' : '☾';
+          themeToggle.setAttribute(
+            'aria-label',
+            isDark ? 'Switch to light mode' : 'Switch to dark mode'
+          );
+          themeToggle.title = isDark ? 'Switch to light mode' : 'Switch to dark mode';
+        }
+
+        themeToggle.addEventListener('click', function () {
+          const next = getEffectiveTheme() === 'dark' ? 'light' : 'dark';
+          document.documentElement.setAttribute('data-theme', next);
+          try {
+            localStorage.setItem('dm-theme', next);
+          } catch (e) {}
+          syncThemeButton();
+        });
+
+        darkMedia.addEventListener('change', syncThemeButton);
+        syncThemeButton();
+
+        function setPreview(mode) {
+          const isVideo = mode === 'video';
+          video.classList.toggle('hidden', !isVideo);
+          image.classList.toggle('hidden', isVideo);
+          btnVideo.setAttribute('aria-pressed', String(isVideo));
+          btnImage.setAttribute('aria-pressed', String(!isVideo));
+          if (isVideo) {
+            video.play().catch(function () {});
+          } else {
+            video.pause();
+          }
+        }
+
+        btnVideo.addEventListener('click', function () {
+          setPreview('video');
+        });
+        btnImage.addEventListener('click', function () {
+          setPreview('image');
+        });
+
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          setPreview('image');
+        }
+
+        function detectOS() {
+          const ua = navigator.userAgent || '';
+          if (/Mac/i.test(ua)) return 'macOS';
+          if (/Win/i.test(ua)) return 'Windows';
+          if (/Linux/i.test(ua)) return 'Linux';
+          return '';
+        }
+
+        const detectedOS = detectOS();
+        let currentLang = 'en';
+
+        const zh = {
+          'nav.features': '核心特性',
+          'nav.maps': '地图源',
+          'nav.faq': '常见问题',
+          'nav.download': '下载',
+          'hero.pill': '开源免费 · macOS · Windows · Linux · MIT 协议',
+          'hero.title': '航拍素材与飞行遥测工作室',
+          'hero.sub':
+            '面向大疆无人机与航拍素材的本地化桌面管理、极速回放与 2D/3D 轨迹可视化工具 — 100% 本地运行、无损管理、无需 API Key 开箱即用。',
+          'hero.github': '在 GitHub 查看源码',
+          'hero.caption': '15 秒亮点演示：2D 视场角追踪 → 3D 河谷第一视角同步 → 3D 航迹丝带与照片打点',
+          'hero.btnVideo': '15 秒演示视频',
+          'hero.btnImage': '高清主图',
+          'features.title': '为无人机飞手与航拍创作者打造',
+          'features.sub': '将杂乱的存储卡文件夹与遥测数据，转化为直观高速的本地飞行素材库。',
+          'f1.tag': '无损导入',
+          'f1.title': 'TF 卡 / 移动硬盘自动识别导入',
+          'f1.desc':
+            '插卡自动识别并记录设备指纹，默认完整保留原卡目录结构，同时在本地 SQLite 中建立可编辑的虚拟标签。',
+          'f2.tag': '高效整理',
+          'f2.title': '虚拟标签与多维组合筛选',
+          'f2.desc':
+            '按日期 + 地名（异步逆地理编码）自动聚合，与只读设备目录并存；支持按焦段、横竖屏、媒体类型和组合包即时筛选。',
+          'f3.tag': '2D / 3D 地图',
+          'f3.title': '真实 3D 无人机第一视角同步',
+          'f3.desc':
+            '基于 GPS、高度、云台偏航/俯仰与焦距 60fps 还原真实飞行视角，叠加 3D 航迹丝带、照片打点与云台 FOV 视场角。',
+          'f4.tag': '极速回放',
+          'f4.title': 'LRF 代理 ↔ 原始 MP4 无缝切换',
+          'f4.desc':
+            '轻量 LRF 代理实现零卡顿拖动预览，一键切换原始 MP4，拖动底部高度/速度曲线实时联动地图，并支持导出 GPX 轨迹。',
+          'f5.tag': '遥测解析',
+          'f5.title': '深度兼容大疆素材与遥测格式',
+          'f5.desc':
+            '完整解析 .MP4、.LRF、.SRT、内嵌 djmd protobuf 遥测、.JPG、.DNG RAW、全景与延时摄影，支持全球与国内地图精准对齐。',
+          'f6.tag': '本地隐私',
+          'f6.title': '100% 本地运行与中英双语',
+          'f6.desc':
+            '素材绝不上传云端，可选地图 Key 经由系统钥匙串加密存储；内置完整中英文界面与跨平台快捷键。',
+          'maps.title': '可扩展多地图源支持',
+          'maps.sub': '默认内置免费 OpenStreetMap 开箱即用，也可按需接入高德、Google Maps 或 ArcGIS。',
+          'maps.colProvider': '地图源',
+          'maps.colKey': 'API Key',
+          'maps.colMode': '2D / 3D',
+          'maps.colBest': '适用场景',
+          'maps.free': '无需 Key（免费）',
+          'maps.opt': '可选配置',
+          'maps.osmDesc': '零配置开箱即用，支持 2D 与 3D 路网',
+          'maps.googleDesc': '全球高精度 3D 卫星地形视图',
+          'maps.amapDesc': '国内高清卫星图与 3D 地图支持',
+          'maps.arcgisDesc': '全球高分辨率卫星影像',
+          'callout.title': '你的航拍素材始终只留在本地硬盘。',
+          'callout.desc':
+            'Drone Mate 基于 MIT 协议完全开源。除非你主动执行写入操作，应用绝不会修改、重命名或删除任何原始素材文件。',
+          'callout.cta': '免费下载 Drone Mate',
+          'faq.title': '常见问题',
+          'faq.q1': '使用 Drone Mate 必须配置 Google Maps API Key 吗？',
+          'faq.a1':
+            '不需要。默认内置 OpenStreetMap (MapLibre)，无需任何 Key 即可直接使用 2D 与 3D 地图。仅在你需要开启 Google Maps、高德地图或 ArcGIS 卫星图时才需在偏好设置中填入 Key。',
+          'faq.q2': '为什么 macOS 或 Windows 安装时可能弹出安全提示？',
+          'faq.a2':
+            '早期开源版本暂未购买付费签名证书。macOS 请右键应用点击“打开”（或运行 xattr -cr "/Applications/Drone Mate.app"）；Windows 点击“更多信息 → 仍要运行”，也可直接克隆源码本地构建。',
+          'faq.q3': 'Drone Mate 会修改或重命名我的原卡文件吗？',
+          'faq.a3':
+            '默认绝不修改。导入会完整保留原始目录结构与文件名，虚拟标签、收藏标星和遥测索引均独立保存在本地 SQLite 数据库中。',
+          'faq.q4': '目前支持哪些无人机型号和文件格式？',
+          'faq.a4':
+            '基于 DJI Mavic 4 Pro（.MP4、.LRF、.SRT、djmd 遥测、.JPG、.DNG、全景、延时）开发测试，并兼容主流大疆遥测格式，欢迎在 GitHub 提交更多机型适配需求！',
+        };
+
+        const en = {};
+        document.querySelectorAll('[data-i18n]').forEach(function (el) {
+          en[el.getAttribute('data-i18n')] = el.textContent.trim();
+        });
+
+        function updateDownloadLabel() {
+          if (currentLang === 'zh') {
+            osDownload.textContent = detectedOS ? '下载 ' + detectedOS + ' 版本' : '下载最新版本';
+          } else {
+            osDownload.textContent = detectedOS
+              ? 'Download for ' + detectedOS
+              : 'Download Latest Release';
+          }
+        }
+
+        function applyLang(lang) {
+          currentLang = lang;
+          document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+          langToggle.textContent = lang === 'zh' ? 'EN' : '中文';
+          const dict = lang === 'zh' ? zh : en;
+          document.querySelectorAll('[data-i18n]').forEach(function (el) {
+            const key = el.getAttribute('data-i18n');
+            if (dict[key]) el.textContent = dict[key];
+          });
+          updateDownloadLabel();
+        }
+
+        langToggle.addEventListener('click', function () {
+          applyLang(currentLang === 'en' ? 'zh' : 'en');
+        });
+
+        updateDownloadLabel();
+      })();
+    </script>
+  </body>
+</html>

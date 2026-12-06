@@ -17,3 +17,6 @@ Thumbs.db
 *.db
 .thumbs/
 *.tsbuildinfo
+
+# Local scratch / raw screen recordings
+temp/

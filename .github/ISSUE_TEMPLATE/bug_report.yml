@@ -1,0 +1,45 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Drone Mate
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open Map View
+        2. Select a flight clip
+        3. Switch to 3D mode...
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows 11
+        - Windows 10
+        - Linux (AppImage)
+        - Linux (.deb)
+    validations:
+      required: true
+  - type: input
+    id: drone
+    attributes:
+      label: Drone Model & Media Formats (if applicable)
+      placeholder: e.g. DJI Mavic 4 Pro (.MP4 + .LRF + .SRT + .DNG)
+  - type: input
+    id: version
+    attributes:
+      label: Drone Mate Version
+      placeholder: e.g. v0.1.0

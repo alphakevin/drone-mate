@@ -1,41 +1,120 @@
-# Drone Mate
+<div align="center">
 
-A Windows desktop app (Electron + React + TypeScript) for organizing, browsing, playing, and mapping aerial drone video and photo libraries (built and tested with DJI Mavic 4 Pro `.MP4` + `.LRF` + `.SRT` + `djmd` protobuf telemetry, `.JPG`, `.DNG`, `PANORAMA`, and `HYPERLAPSE`).
+<img src="build/icon.png" alt="Drone Mate Logo" width="88" height="88" />
 
-## Features
+# Drone Mate — Aerial Media & Flight Telemetry Studio
 
-- **TF Card / USB Drive Ingest**
-  - Automatic detection of removable drone storage drives on plug-in with device fingerprinting.
-  - Live `processed / total` file scanning & copying progress.
-  - Preserves original card folder structure by default (`preserve-original`) while generating editable **Virtual Tags** in SQLite (also supports per-device, universal trip, and hybrid physical folder modes).
-- **Browse View**
-  - Windows Explorer-style expandable folder tree featuring **Virtual Tags** (ISO date `YYYY-MM-DD` + async reverse-geocoded place names, customizable Date/Place visibility, editable via context menu with nearby map & scenic area suggestions) alongside read-only physical device roots.
-  - Switchable 1:1 square `cover` auto-cropped **Thumbnails** and **Details Table** with combinable **Lens**, **Orientation** (`Horizontal` / `Vertical`), **Media Type**, and **Grouped Bundles / All Raw Files** filters.
-  - Real-time active folder watching and file existence checks on selection/playback with auto-rescan and toast alerts when source files are deleted externally.
-- **2D & 3D Map View (Google Maps)**
-  - **2D Mode:** Zoom-aware POI bubble clustering, clickable flight routes (colored by clip or altitude), WGS-84 ↔ GCJ-02 datum selector, True-North calibrated camera gimbal FOV cones, and a synchronized POI media drawer.
-  - **3D Mode (`Map3DElement`):** 3D flight ribbons, interactive photo markers, and 60fps smooth camera interpolation reconstructing real drone perspective (**POV Sync**, **3D Chase**, and **Free Orbit**) from GPS, altitude, calibrated gimbal yaw/pitch, and focal length.
-- **Full-Screen Media Player**
-  - Half-transparent HUD and navigation controls, segmented `LRF Proxy | Master MP4` source switcher, and configurable default full-screen video source in Settings.
+**Organize, play, and map your drone footage in 2D & 3D — 100% local, non-destructive, and zero-API-key ready.**
 
-## Setup & Development
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Platforms](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)](#download--install)
+[![Release](https://img.shields.io/github/v/release/alphakevin/drone-mate?include_prereleases&label=Release)](https://github.com/alphakevin/drone-mate/releases)
 
-1. Install dependencies:
-   ```bash
-   npm install
-   ```
+[English](README.md) · [简体中文](README.zh-CN.md) · [Website & 15s Demo](https://alphakevin.github.io/drone-mate/) · [Download](https://github.com/alphakevin/drone-mate/releases)
 
-2. Configure your Google Maps Platform API key (either option works):
-   - Copy `.env.example` to `.env.local` and set `VITE_GOOGLE_MAPS_API_KEY=...` (`.env.local` is gitignored), **or**
-   - Paste it in the in-app **Settings** dialog (stored locally encrypted via Electron `safeStorage` / Windows DPAPI).
+<br />
 
-3. Run in development mode:
-   ```bash
-   npm run dev
-   ```
+<a href="docs/assets/intro-highlight.mp4">
+  <img src="docs/assets/hero.png" alt="Drone Mate 3D POV Sync & Telemetry Studio" width="100%" />
+</a>
 
-4. Typecheck & build:
-   ```bash
-   npm run typecheck
-   npm run build
-   ```
+<sub>
+  <strong>3D Exact Drone POV Sync</strong> — Synchronized flight ribbons, photo markers, altitude/speed telemetry, and drone video playback.
+  <a href="docs/assets/intro-highlight.mp4">Watch the 15s highlight video</a>.
+</sub>
+
+</div>
+
+---
+
+## Why Drone Mate?
+
+Drone SD cards quickly pile up with cryptic `DJI_YYYYMMDD...` folders, companion `.LRF` / `.SRT` files, and terabytes of footage that ordinary file managers can't make sense of. **Drone Mate** turns raw aerial media into an interactive, local-first studio without ever touching your original files.
+
+- **Non-Destructive SD / TF Card Ingest** — Auto-detects removable drone drives on plug-in, preserves your original folder structure by default (`preserve-original`), and indexes editable **Virtual Tags** in local SQLite.
+- **Smart Browse & Filtering** — Explorer-style **Virtual Tags** (`Date + Place` via async reverse-geocoding) alongside read-only device roots. Filter instantaneously by **Lens**, **Orientation** (`Horizontal` / `Vertical`), **Media Type**, and **Grouped Bundles vs. All Raw Files**.
+- **2D & 3D Flight Map + POV Sync** — Replay flights with clickable routes, zoom-aware POI clusters, True-North camera gimbal FOV cones, 3D flight ribbons, and **60 fps 3D POV Sync / Chase / Free Orbit** camera reconstruction driven by GPS, altitude, gimbal yaw/pitch, and focal length.
+- **Zero-API-Key Ready (Pluggable Map Providers)** — Works out of the box with **OpenStreetMap (MapLibre)** with no API key required. Optionally plug in **Google Maps**, **AMap (高德地图)**, or **ArcGIS** for satellite & 3D terrain.
+- **Fast HUD Player & GPX Export** — Switch seamlessly between instant **`LRF Proxy`** and **`Master MP4`**, scrub the altitude/speed chart to sync video and map, star favorites, and export flight tracks as **`.gpx`**.
+- **100% Local & Bilingual** — Your footage never leaves your machine. API keys are encrypted locally with OS keychains (`safeStorage`), and the UI supports **English** and **简体中文** with platform-native keyboard shortcuts.
+
+---
+
+## Download & Install
+
+Download the latest installer for your OS from [**GitHub Releases**](https://github.com/alphakevin/drone-mate/releases):
+
+| Platform | Package |
+| :--- | :--- |
+| **macOS** | `.dmg` / `.zip` |
+| **Windows** | `.exe` (NSIS installer) |
+| **Linux** | `.AppImage` / `.deb` |
+
+> **Note on unsigned open-source builds:** Early community releases may not be notarized with Apple/Microsoft paid certificates yet.
+> - **macOS:** If Gatekeeper warns that the app is from an unidentified developer, right-click **Drone Mate.app → Open** (or run `xattr -cr "/Applications/Drone Mate.app"`).
+> - **Windows:** If SmartScreen appears, click **More info → Run anyway**.
+
+---
+
+## Map Providers
+
+Drone Mate ships with a pluggable map registry ([`src/renderer/src/components/map/registry.ts`](src/renderer/src/components/map/registry.ts)). Choose what fits your workflow in **Preferences**:
+
+| Provider | API Key Required | 2D / 3D | Layers | Best For |
+| :--- | :---: | :---: | :--- | :--- |
+| **OpenStreetMap (MapLibre)** | No (Free) | 2D + 3D | Roadmap | Zero-config out-of-the-box use |
+| **Google Maps** | Optional Key | 2D + 3D | Satellite, Terrain, Hybrid | Photorealistic 3D terrain & global satellite |
+| **AMap (高德地图)** | Optional Key | 2D + 3D | Satellite, Hybrid, Roadmap | China satellite & 3D map coverage |
+| **ArcGIS** | Optional Key | 2D | Satellite, Terrain, Hybrid, Roadmap | High-res global satellite imagery |
+
+---
+
+## Supported Media & Telemetry
+
+Built and tested primarily with **DJI Mavic 4 Pro**, and compatible with standard DJI media/telemetry layouts:
+
+- **Video & Telemetry:** `.MP4` + `.LRF` proxy + `.SRT` subtitles + embedded `djmd` protobuf telemetry
+- **Photos & Modes:** `.JPG`, `.DNG` (RAW), `PANORAMA`, and `HYPERLAPSE`
+- **Map Alignment:** Built-in coordinate alignment options for accurate global and regional map overlays
+
+> Have footage from another DJI drone (Mini, Air, Avata, Matrice) or action camera? Open a [Feature / Device Support Request](https://github.com/alphakevin/drone-mate/issues/new/choose)!
+
+---
+
+## Build from Source
+
+Requires **Node.js 20+**.
+
+```bash
+# 1. Clone and install dependencies
+git clone https://github.com/alphakevin/drone-mate.git
+cd drone-mate
+npm install
+
+# 2. Run in development mode
+npm run dev
+
+# 3. Typecheck & production build
+npm run typecheck
+npm run build
+```
+
+To package installers locally:
+
+```bash
+npm run package:mac    # macOS (.dmg, .zip)
+npm run package:win    # Windows (.exe)
+npm run package:linux  # Linux (.AppImage, .deb)
+```
+
+Optional API keys can be configured inside the app's **Preferences** dialog (stored encrypted via OS keychain) or copied from `.env.example` into a gitignored `.env.local`.
+
+---
+
+## Contributing
+
+Contributions are welcome — whether it's adding support for new drone models, implementing a new map provider, translating locales, or fixing bugs. See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
+
+## License
+
+[MIT](LICENSE) © 2026 Yi Ma

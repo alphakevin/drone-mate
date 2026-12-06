@@ -782,11 +782,11 @@ export const MapView: React.FC = () => {
                   {
                     value: 'gcj02',
                     label: 'GCJ-02',
-                    badge: lang === 'zh' ? '国内路网' : 'CN Roads',
+                    badge: lang === 'zh' ? '中国路网' : 'CN Roads',
                     description:
                       lang === 'zh'
-                        ? '火星坐标系纠偏，对齐中国大陆街道/混合路网'
-                        : 'China road-layer offset correction for Terrain/Hybrid streets'
+                        ? '中国街道/混合路网'
+                        : 'China Terrain/Hybrid streets'
                   }
                 ]}
               />

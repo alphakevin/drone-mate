@@ -144,7 +144,7 @@
     },
     "amap": {
       "label": "高德地图（自带 Key）",
-      "description": "国内直连 GCJ-02 精准对齐的卫星图、混合路网与 3D 矢量街道地图（需 Key + 安全密钥）。",
+      "description": "中国卫星图、混合路网与 3D 矢量街道地图（需 Key + 安全密钥）。",
       "keyLabel": "Web 端 JS API Key",
       "keyPlaceholder": "粘贴高德 Web 端 Key...",
       "keyConfiguredPlaceholder": "••••••••••••（输入新 Key 以覆盖）",

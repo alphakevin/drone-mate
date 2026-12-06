@@ -144,7 +144,7 @@
     },
     "amap": {
       "label": "AMap / Gaode (BYOK)",
-      "description": "China-aligned GCJ-02 Satellite, Hybrid & 3D vector streets using your AMap JS API v2 key & security code.",
+      "description": "China Satellite, Hybrid & 3D vector streets using your AMap JS API v2 key & security code.",
       "keyLabel": "Web JS API Key",
       "keyPlaceholder": "Paste AMap Web JS API Key...",
       "keyConfiguredPlaceholder": "•••••••••••• (New AMap Key)",

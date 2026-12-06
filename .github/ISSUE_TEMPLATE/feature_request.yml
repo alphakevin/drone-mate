@@ -1,0 +1,17 @@
+name: Feature / Device Support Request
+description: Suggest a new feature, map provider, or drone model compatibility
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What would you like to see?
+      description: Describe the feature, workflow improvement, or drone model you'd like supported.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Use Case & Sample Details (Optional)
+      description: For new drone models or telemetry formats, feel free to describe the folder structure or paste a short anonymized .SRT snippet.

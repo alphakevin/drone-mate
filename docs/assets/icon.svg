@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="skyBg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="55%" stop-color="#0EA5E9" />
+      <stop offset="100%" stop-color="#0284C7" />
+    </linearGradient>
+    <linearGradient id="topSheen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16" />
+      <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0.0" />
+    </linearGradient>
+    <linearGradient id="fovGrad" x1="0%" y1="100%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.58" />
+      <stop offset="65%" stop-color="#FFFFFF" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.14" />
+    </linearGradient>
+
+    <!-- Mask for the 4 rotor rings so diagonal arms pass through with crisp gaps -->
+    <mask id="rotorRingMask">
+      <rect x="0" y="0" width="1024" height="1024" fill="#FFFFFF" />
+      <g stroke="#000000" stroke-width="58" stroke-linecap="round">
+        <line x1="512" y1="558" x2="346" y2="416" />
+        <line x1="512" y1="558" x2="678" y2="416" />
+        <line x1="512" y1="558" x2="346" y2="700" />
+        <line x1="512" y1="558" x2="678" y2="700" />
+      </g>
+    </mask>
+
+    <!-- Mask for the central navigation chevron cutout -->
+    <mask id="bodyChevronMask">
+      <rect x="0" y="0" width="1024" height="1024" fill="#FFFFFF" />
+      <path d="
+        M 512 496
+        L 556 596
+        C 559 603, 553 609, 546 606
+        L 512 586
+        L 478 606
+        C 471 609, 465 603, 468 596
+        Z
+      " fill="#000000" />
+    </mask>
+  </defs>
+
+  <!-- Rounded-square sky-blue container -->
+  <rect x="44" y="44" width="936" height="936" rx="212" ry="212" fill="url(#skyBg)" />
+  <rect x="44" y="44" width="936" height="936" rx="212" ry="212" fill="url(#topSheen)" />
+
+  <!-- Subtle translucent camera FOV cone projecting forward -->
+  <path d="
+    M 484 398
+    L 382 224
+    A 240 240 0 0 1 642 224
+    L 540 398
+    A 48 48 0 0 0 484 398
+    Z
+  " fill="url(#fovGrad)" />
+
+  <!-- Four circular rotor rings (with clean arm pass-through gaps) -->
+  <g fill="none" stroke="#FFFFFF" stroke-width="24" mask="url(#rotorRingMask)">
+    <circle cx="346" cy="416" r="102" />
+    <circle cx="678" cy="416" r="102" />
+    <circle cx="346" cy="700" r="102" />
+    <circle cx="678" cy="700" r="102" />
+  </g>
+
+  <!-- Drone fuselage, diagonal arms, and motor hubs with navigation chevron cutout -->
+  <g fill="#FFFFFF" mask="url(#bodyChevronMask)">
+    <!-- Diagonal arms -->
+    <g stroke="#FFFFFF" stroke-width="28" stroke-linecap="round">
+      <line x1="512" y1="546" x2="346" y2="416" />
+      <line x1="512" y1="546" x2="678" y2="416" />
+      <line x1="512" y1="570" x2="346" y2="700" />
+      <line x1="512" y1="570" x2="678" y2="700" />
+    </g>
+
+    <!-- Motor hubs -->
+    <circle cx="346" cy="416" r="24" />
+    <circle cx="678" cy="416" r="24" />
+    <circle cx="346" cy="700" r="24" />
+    <circle cx="678" cy="700" r="24" />
+
+    <!-- Sculpted central fuselage with smooth arm fillets -->
+    <path d="
+      M 512 414
+      C 542 414, 560 440, 566 482
+      C 570 505, 588 518, 608 500
+      C 596 520, 586 538, 586 558
+      C 586 578, 596 596, 608 616
+      C 588 598, 570 611, 566 634
+      C 560 676, 542 702, 512 702
+      C 482 702, 464 676, 458 634
+      C 454 611, 436 598, 416 616
+      C 428 596, 438 578, 438 558
+      C 438 538, 428 520, 416 500
+      C 436 518, 454 505, 458 482
+      C 464 440, 482 414, 512 414
+      Z
+    " />
+  </g>
+</svg>

@@ -2,7 +2,10 @@
   "name": "drone-mate",
   "version": "0.1.0",
   "license": "MIT",
-  "author": "alphakevin",
+  "author": {
+    "name": "alphakevin",
+    "email": "alphakevin@users.noreply.github.com"
+  },
   "description": "Drone Mate — Aerial Media & Flight Telemetry Studio for DJI drones and aerial footage",
   "homepage": "https://alphakevin.github.io/drone-mate/",
   "repository": {
